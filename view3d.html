@@ -1,0 +1,400 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D view</title>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"
+}}
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d12; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; }
+  #bar { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; z-index: 5; }
+  #bar > * { pointer-events: auto; }
+  .pill { background: rgba(20,22,32,.82); color: #eef0f7; border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
+    padding: 7px 12px; font-size: 13px; backdrop-filter: blur(6px); }
+  button.pill { cursor: pointer; font: 600 13px system-ui, sans-serif; }
+  button.pill:hover { background: rgba(50,54,78,.9); }
+  #title { font-weight: 700; }
+  .spacer { flex: 1; }
+  #help { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5; color: #aab0c8; font-size: 12px; text-align: center; white-space: nowrap; }
+  #empty { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #9aa1bd; font-size: 15px; z-index: 4; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <div class="pill" id="title">🧊 3D view</div>
+    <div class="pill" id="info" style="display:none"></div>
+    <div class="spacer"></div>
+    <button class="pill" id="recenter">⌖ Recenter</button>
+    <button class="pill" id="close">✕ Close</button>
+  </div>
+  <div class="pill" id="help">Drag to rotate · Right-drag to pan · Scroll to zoom · Move tokens on the normal map and they walk here</div>
+  <div id="empty">Open a scene with a map in Owlbear to see it in 3D.</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
+import { OBR, IN_OBR, VIEW3D_MODAL, MODEL_KEY, pageUrl, assetUrl } from "./shared.js";
+
+const params = new URLSearchParams(location.search);
+const FREEZE = params.has("at"); // testing: render a still frame
+
+// ------------------------------------------------------------------ renderer & scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: FREEZE });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d12);
+scene.fog = new THREE.Fog(0x0b0d12, 30, 90);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 500);
+camera.position.set(0, 12, 14);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.47;
+controls.minDistance = 1.5;
+controls.maxDistance = 150;
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+scene.add(new THREE.HemisphereLight(0xcfdcff, 0x2a2018, 1.1));
+const sun = new THREE.DirectionalLight(0xffe9cc, 2.0);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x121520, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -0.03; floor.receiveShadow = true; scene.add(floor);
+
+// ------------------------------------------------------------------ helpers
+const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin("anonymous");
+const gltfLoader = new GLTFLoader();
+const gltfCache = new Map();
+function loadGltf(url) {
+  if (!gltfCache.has(url)) gltfCache.set(url, new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej)));
+  return gltfCache.get(url);
+}
+function loadTexture(img) {
+  if (img.mime?.startsWith("video/")) {
+    const v = document.createElement("video");
+    Object.assign(v, { src: img.url, crossOrigin: "anonymous", loop: true, muted: true, playsInline: true });
+    v.play().catch(() => {});
+    const t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  const t = texLoader.load(img.url); t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+function hashColor(str) {
+  let h = 0; for (const ch of str || "?") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return new THREE.Color().setHSL((h % 360) / 360, 0.65, 0.55);
+}
+function labelSprite(text) {
+  const c = document.createElement("canvas"), g = c.getContext("2d");
+  const font = "600 44px system-ui, sans-serif"; g.font = font;
+  const w = Math.ceil(g.measureText(text).width) + 40; c.width = w; c.height = 72;
+  g.font = font; g.fillStyle = "rgba(15,17,26,.78)";
+  g.beginPath(); g.roundRect(0, 0, w, 72, 30); g.fill();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, w / 2, 38);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  s.scale.set((w / 72) * 0.28, 0.28, 1); s.renderOrder = 10; return s;
+}
+
+// Size & placement of an Owlbear image item, in grid squares (1 unit = 1 square).
+let dpi = 150;
+function geom(item) {
+  const k = dpi / (item.grid?.dpi || dpi);
+  const w = (item.image.width * k * Math.abs(item.scale.x)) / dpi;
+  const h = (item.image.height * k * Math.abs(item.scale.y)) / dpi;
+  const ox = ((item.grid?.offset?.x ?? item.image.width / 2) * k * Math.abs(item.scale.x)) / dpi;
+  const oy = ((item.grid?.offset?.y ?? item.image.height / 2) * k * Math.abs(item.scale.y)) / dpi;
+  return { w, h, ox, oy, ax: item.position.x / dpi, az: item.position.y / dpi, rot: THREE.MathUtils.degToRad(item.rotation || 0) };
+}
+
+// ------------------------------------------------------------------ entries
+const entries = new Map(); // item id -> entry
+let isGM = true;
+
+function setOpacity(obj, opacity) {
+  obj.traverse((o) => {
+    if (!o.material) return;
+    for (const m of [].concat(o.material)) {
+      if (m.userData.wasTransparent === undefined) m.userData.wasTransparent = m.transparent;
+      const tr = opacity < 1 || m.userData.wasTransparent;
+      if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true; }
+      m.opacity = opacity;
+    }
+  });
+}
+
+function buildMap(item) {
+  const g = geom(item);
+  const group = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ map: loadTexture(item.image), roughness: 0.95 });
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);
+  plane.rotation.x = -Math.PI / 2; plane.position.set(g.w / 2 - g.ox, 0, g.h / 2 - g.oy); plane.receiveShadow = true;
+  group.add(plane); group.position.set(g.ax, -0.01 + (item.zIndex || 0) * 1e-6, g.az); group.rotation.y = -g.rot;
+  scene.add(group);
+  return { kind: "map", group, bounds: { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h } };
+}
+
+function tokenTarget(item) {
+  const g = geom(item);
+  return { pos: new THREE.Vector3(g.ax + g.w / 2 - g.ox, 0, g.az + g.h / 2 - g.oy), size: Math.max(0.4, Math.min(g.w, g.h)) };
+}
+
+function buildStandee(item, size) {
+  const group = new THREE.Group();
+  const ring = hashColor(item.name);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.42, size * 0.46, 0.08, 40),
+    new THREE.MeshStandardMaterial({ color: 0x1b1d26, roughness: 0.5, metalness: 0.4 }));
+  base.position.y = 0.04; base.castShadow = base.receiveShadow = true; group.add(base);
+  const edge = new THREE.Mesh(new THREE.TorusGeometry(size * 0.44, 0.025, 8, 48), new THREE.MeshStandardMaterial({ color: ring, emissive: ring, emissiveIntensity: 0.5 }));
+  edge.rotation.x = Math.PI / 2; edge.position.y = 0.08; group.add(edge);
+  const pivot = new THREE.Group(); pivot.position.y = 0.08; group.add(pivot);
+  const tex = loadTexture(item.image);
+  const card = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.92, size * 0.92),
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, roughness: 0.7 }));
+  card.position.y = size * 0.46; card.castShadow = true;
+  card.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
+  pivot.add(card);
+  return { group, pivot, card, height: size * 0.95 };
+}
+
+async function attachModel(entry, url, size) {
+  try {
+    const gltf = await loadGltf(assetUrl(url));
+    if (entry.removed || entry.modelUrl !== url) return;
+    const model = SkeletonUtils.clone(gltf.scene);
+    model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone(); } });
+    const box = new THREE.Box3().setFromObject(model), dims = box.getSize(new THREE.Vector3());
+    const scale = (size * 1.5) / Math.max(dims.y, 0.001); model.scale.setScalar(scale);
+    const b2 = new THREE.Box3().setFromObject(model), c = b2.getCenter(new THREE.Vector3());
+    model.position.set(-c.x, -b2.min.y + 0.08, -c.z);
+    const holder = new THREE.Group(); holder.add(model);
+    entry.pivot.remove(entry.card); entry.pivot.add(holder);
+    entry.model = holder; entry.height = size * 1.55;
+    entry.label && (entry.label.position.y = entry.height + 0.25);
+    if (gltf.animations.length) {
+      entry.mixer = new THREE.AnimationMixer(model);
+      const idle = gltf.animations.find((a) => /idle|stand/i.test(a.name)) || gltf.animations[0];
+      const walk = gltf.animations.find((a) => /walk|run|move/i.test(a.name));
+      entry.idle = entry.mixer.clipAction(idle); entry.idle.play();
+      if (walk) entry.walk = entry.mixer.clipAction(walk);
+    }
+    applyVisibility(entry);
+  } catch (e) {
+    console.warn("Couldn't load 3D model", url, e);
+  }
+}
+
+function buildToken(item) {
+  const { pos, size } = tokenTarget(item);
+  const s = buildStandee(item, size);
+  const entry = { kind: "token", ...s, target: pos.clone(), size, hop: 0, facing: 0, moving: false, item };
+  s.group.position.copy(pos);
+  if (item.name) { entry.label = labelSprite(item.name); entry.label.position.y = s.height + 0.25; s.group.add(entry.label); }
+  scene.add(s.group);
+  const url = item.metadata?.[MODEL_KEY];
+  if (url) { entry.modelUrl = url; attachModel(entry, url, size); }
+  return entry;
+}
+
+function applyVisibility(entry) {
+  const visible = entry.item.visible !== false;
+  if (!visible && !isGM) { entry.group.visible = false; return; }
+  entry.group.visible = true;
+  setOpacity(entry.group, visible ? 1 : 0.35); // the DM sees hidden things as ghosts
+  if (entry.label) entry.label.material.opacity = visible ? 1 : 0.5;
+}
+
+function keyOf(item) {
+  return [item.image.url, item.image.width, item.image.height, item.grid?.dpi, item.scale.x, item.scale.y, item.metadata?.[MODEL_KEY] ?? "", item.name, item.layer, dpi].join("|");
+}
+
+function removeEntry(id) {
+  const e = entries.get(id); if (!e) return;
+  e.removed = true; scene.remove(e.group); entries.delete(id);
+}
+
+let framed = false;
+function sync(items) {
+  const relevant = items.filter((i) => i.type === "IMAGE" && i.image && ["MAP", "CHARACTER", "MOUNT"].includes(i.layer));
+  const seen = new Set();
+  for (const item of relevant) {
+    seen.add(item.id);
+    let e = entries.get(item.id);
+    const key = keyOf(item);
+    if (e && e.key !== key) { removeEntry(item.id); e = null; }
+    if (!e) {
+      e = item.layer === "MAP" ? buildMap(item) : buildToken(item);
+      e.key = key; e.item = item; entries.set(item.id, e);
+    } else {
+      e.item = item;
+      if (e.kind === "map") {
+        // same image, maybe moved/rotated: just reposition it
+        const g = geom(item);
+        e.group.position.set(g.ax, -0.01 + (item.zIndex || 0) * 1e-6, g.az); e.group.rotation.y = -g.rot;
+        e.bounds = { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h };
+      }
+      else e.target = tokenTarget(item).pos;
+    }
+    if (e.kind === "token") applyVisibility(e);
+    else e.group.visible = item.visible !== false || isGM;
+  }
+  for (const id of [...entries.keys()]) if (!seen.has(id)) removeEntry(id);
+  document.getElementById("empty").style.display = entries.size ? "none" : "flex";
+  if (!framed && entries.size) { framed = true; frame(); }
+}
+
+function bounds() {
+  const b = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+  let any = false;
+  for (const e of entries.values()) if (e.kind === "map") { any = true; b.minX = Math.min(b.minX, e.bounds.minX); b.minZ = Math.min(b.minZ, e.bounds.minZ); b.maxX = Math.max(b.maxX, e.bounds.maxX); b.maxZ = Math.max(b.maxZ, e.bounds.maxZ); }
+  if (!any) for (const e of entries.values()) { any = true; b.minX = Math.min(b.minX, e.target.x - 4); b.minZ = Math.min(b.minZ, e.target.z - 4); b.maxX = Math.max(b.maxX, e.target.x + 4); b.maxZ = Math.max(b.maxZ, e.target.z + 4); }
+  return any ? b : { minX: -5, minZ: -5, maxX: 5, maxZ: 5 };
+}
+
+function frame() {
+  const b = bounds();
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2, span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 6);
+  controls.target.set(cx, 0, cz);
+  camera.position.set(cx, span * 0.62, cz + span * 0.78);
+  camera.far = span * 8; camera.updateProjectionMatrix();
+  scene.fog.near = span * 1.2; scene.fog.far = span * 3.5;
+  sun.position.set(cx + span * 0.4, span * 0.9, cz + span * 0.3); sun.target.position.set(cx, 0, cz);
+  const sc = sun.shadow.camera; sc.left = sc.bottom = -span * 0.75; sc.right = sc.top = span * 0.75; sc.near = 0.5; sc.far = span * 3; sc.updateProjectionMatrix();
+  controls.update();
+}
+document.getElementById("recenter").onclick = frame;
+
+// ------------------------------------------------------------------ animation
+const clock = new THREE.Clock();
+const tmp = new THREE.Vector3();
+function tick(dt) {
+  for (const e of entries.values()) {
+    if (e.kind !== "token") continue;
+    tmp.copy(e.target).sub(e.group.position); tmp.y = 0;
+    const dist = tmp.length();
+    if (dist > 40) { e.group.position.copy(e.target); e.moving = false; }
+    else if (dist > 0.01) {
+      const speed = Math.max(3, dist * 2.2);
+      e.group.position.addScaledVector(tmp.normalize(), Math.min(dist, speed * dt));
+      e.facing = Math.atan2(tmp.x, tmp.z); e.moving = true;
+    } else e.moving = false;
+
+    if (e.model) {
+      // 3D model: turn to face where it's walking, blend walk/idle
+      let d = e.facing - e.pivot.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+      e.pivot.rotation.y += d * Math.min(1, dt * 10);
+      if (e.walk) {
+        if (e.moving && !e.walkOn) { e.walk.reset().fadeIn(0.2).play(); e.idle.fadeOut(0.2); e.walkOn = true; }
+        if (!e.moving && e.walkOn) { e.idle.reset().fadeIn(0.25).play(); e.walk.fadeOut(0.25); e.walkOn = false; }
+      }
+      if (!e.walk) e.model.position.y = e.moving ? Math.abs(Math.sin((e.hop += dt * 12))) * 0.12 * e.size : 0;
+      e.mixer?.update(dt);
+    } else {
+      // stand-up figure: always faces the camera, hops while moving
+      e.pivot.rotation.y = Math.atan2(camera.position.x - e.group.position.x, camera.position.z - e.group.position.z);
+      if (e.moving) e.hop += dt * 12; else e.hop = Math.round(e.hop / Math.PI) * Math.PI;
+      e.card.position.y = e.size * 0.46 + Math.abs(Math.sin(e.hop)) * 0.18 * e.size;
+      e.card.rotation.z = e.moving ? Math.sin(e.hop) * 0.08 : 0;
+    }
+  }
+  controls.update();
+}
+
+// ------------------------------------------------------------------ demo mode (outside Owlbear)
+function demoImage(draw, size = 256) {
+  const c = document.createElement("canvas"); c.width = c.height = size; draw(c.getContext("2d"), size); return c.toDataURL();
+}
+function demoToken(name, color, glyph) {
+  return demoImage((g, S) => {
+    const grd = g.createRadialGradient(S * 0.4, S * 0.35, 10, S / 2, S / 2, S / 2);
+    grd.addColorStop(0, color); grd.addColorStop(1, "#111");
+    g.fillStyle = grd; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 8, 0, Math.PI * 2); g.fill();
+    g.lineWidth = 10; g.strokeStyle = "#e9d8a6"; g.stroke();
+    g.fillStyle = "#fff"; g.font = `${S * 0.45}px serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(glyph, S / 2, S / 2 + 6);
+  });
+}
+function demoMap(W, H, px) {
+  const c = document.createElement("canvas"); c.width = W * px; c.height = H * px; const g = c.getContext("2d");
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = 70 + rnd() * 25; g.fillStyle = `rgb(${v},${v - 6},${v - 14})`; g.fillRect(x * px, y * px, px, px);
+    g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(x * px, y * px, px, 3); g.fillRect(x * px, y * px, 3, px);
+  }
+  g.fillStyle = "#2b2622"; g.fillRect(0, 0, W * px, px); g.fillRect(0, (H - 1) * px, W * px, px); g.fillRect(0, 0, px, H * px); g.fillRect((W - 1) * px, 0, px, H * px);
+  g.fillStyle = "#6b1f24"; g.fillRect(8 * px, 3 * px, 4 * px, 8 * px); g.strokeStyle = "#c9a14a"; g.lineWidth = 6; g.strokeRect(8 * px + 10, 3 * px + 10, 4 * px - 20, 8 * px - 20);
+  for (const [x, y] of [[4, 4], [15, 4], [4, 9], [15, 9]]) { g.fillStyle = "#3b3530"; g.beginPath(); g.arc((x + 0.5) * px, (y + 0.5) * px, px * 0.45, 0, 7); g.fill(); }
+  g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = 2;
+  for (let x = 0; x <= W; x++) { g.beginPath(); g.moveTo(x * px, 0); g.lineTo(x * px, H * px); g.stroke(); }
+  for (let y = 0; y <= H; y++) { g.beginPath(); g.moveTo(0, y * px); g.lineTo(W * px, y * px); g.stroke(); }
+  return c.toDataURL("image/jpeg", 0.9);
+}
+function runDemo() {
+  dpi = 100;
+  const W = 20, H = 14;
+  const map = { id: "map", type: "IMAGE", layer: "MAP", name: "Demo hall", visible: true, position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 },
+    image: { url: demoMap(W, H, 64), width: W * 64, height: H * 64, mime: "image/jpeg" }, grid: { dpi: 64, offset: { x: 0, y: 0 } }, metadata: {} };
+  const tok = (id, name, color, glyph, gx, gy, visible = true, sizeSq = 1) => ({ id, type: "IMAGE", layer: "CHARACTER", name, visible,
+    position: { x: (gx + sizeSq / 2) * dpi, y: (gy + sizeSq / 2) * dpi }, rotation: 0, scale: { x: sizeSq, y: sizeSq },
+    image: { url: demoToken(name, color, glyph), width: 256, height: 256, mime: "image/png" }, grid: { dpi: 256, offset: { x: 128, y: 128 } }, metadata: {} });
+  const items = [map,
+    tok("a", "Fighter", "#4a7bd1", "⚔", 3, 6), tok("b", "Wizard", "#8a4ad1", "✦", 4, 7), tok("c", "Ranger", "#3e9b5a", "➶", 3, 8),
+    tok("d", "Ogre", "#b8432f", "☠", 14, 6, true, 2), tok("e", "Hidden goblin", "#6b8f2a", "☠", 16, 11, false)];
+  document.getElementById("info").style.display = "block";
+  document.getElementById("info").textContent = "Preview: tokens wander on their own · the faded goblin is hidden from players";
+  document.getElementById("close").textContent = "← Back";
+  document.getElementById("close").onclick = () => (location.href = pageUrl("index.html"));
+  sync(items);
+  if (FREEZE) return;
+  setInterval(() => {
+    const t = items[1 + Math.floor(Math.random() * 4)];
+    const sq = t.scale.x;
+    const gx = Math.min(W - 1 - sq, Math.max(1, Math.round(t.position.x / dpi - sq / 2 + (Math.random() * 6 - 3))));
+    const gy = Math.min(H - 1 - sq, Math.max(1, Math.round(t.position.y / dpi - sq / 2 + (Math.random() * 6 - 3))));
+    t.position = { x: (gx + sq / 2) * dpi, y: (gy + sq / 2) * dpi };
+    sync(items.map((i) => ({ ...i })));
+  }, 1500);
+}
+
+// ------------------------------------------------------------------ start
+function loop() {
+  renderer.setAnimationLoop(() => { const dt = Math.min(clock.getDelta(), 0.05); tick(dt); renderer.render(scene, camera); });
+}
+
+if (!IN_OBR) {
+  runDemo();
+  if (FREEZE) { tick(0.016); setTimeout(() => { renderer.render(scene, camera); window.__frameReady = true; }, 600); }
+  else loop();
+} else {
+  document.getElementById("close").onclick = () => OBR.modal.close(VIEW3D_MODAL);
+  OBR.onReady(async () => {
+    isGM = (await OBR.player.getRole()) === "GM";
+    let unsub = null;
+    async function start() {
+      unsub?.(); unsub = null;
+      if (!(await OBR.scene.isReady())) { sync([]); return; }
+      dpi = await OBR.scene.grid.getDpi();
+      sync(await OBR.scene.items.getItems());
+      unsub = OBR.scene.items.onChange(sync);
+    }
+    OBR.scene.onReadyChange(() => { framed = false; for (const id of [...entries.keys()]) removeEntry(id); start(); });
+    start();
+  });
+  loop();
+}
+</script>
+</body>
+</html>

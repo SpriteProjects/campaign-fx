@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Campaign FX background</title>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"
+}}
+</script>
+</head>
+<body>
+<script type="module">
+// Runs invisibly for every player in the room. It listens for the DM's
+// commands and opens the cutscene / 3D view on this player's screen.
+import { OBR, IN_OBR, CHANNEL, CUTSCENE_MODAL, VIEW3D_MODAL, pageUrl } from "./shared.js";
+
+async function safeClose(id) {
+  try { await OBR.modal.close(id); } catch (e) { /* wasn't open */ }
+}
+
+if (IN_OBR) {
+  OBR.onReady(() => {
+    OBR.broadcast.onMessage(CHANNEL, async ({ data }) => {
+      if (!data || typeof data !== "object") return;
+
+      if (data.type === "cutscene") {
+        await safeClose(CUTSCENE_MODAL);
+        await OBR.modal.open({
+          id: CUTSCENE_MODAL,
+          url: pageUrl("cutscene.html", { id: String(data.id), t: Date.now() }),
+          fullScreen: true,
+          hidePaper: true,
+        });
+      } else if (data.type === "stop-cutscene") {
+        await safeClose(CUTSCENE_MODAL);
+      } else if (data.type === "open-3d") {
+        await safeClose(VIEW3D_MODAL);
+        await OBR.modal.open({
+          id: VIEW3D_MODAL,
+          url: pageUrl("view3d.html", { t: Date.now() }),
+          fullScreen: true,
+        });
+      } else if (data.type === "close-3d") {
+        await safeClose(VIEW3D_MODAL);
+      }
+    });
+  });
+}
+</script>
+</body>
+</html>

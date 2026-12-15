@@ -1,0 +1,42 @@
+// =====================================================================
+//  CAMPAIGN FX — YOUR SETTINGS
+//  This is the only file you need to edit to add or change cutscenes.
+// =====================================================================
+//
+// Each cutscene needs:
+//   id        a short unique name (no spaces), e.g. "dragon-intro"
+//   title     the boss name that slams onto the screen
+//   subtitle  the line under the name
+//   color     the boss's glow colour (any CSS colour, e.g. "#ff5a1f")
+//   duration  length in seconds (12–20 works well)
+//
+// Optional extras (leave as null if you don't have them):
+//   model     a 3D boss model (.glb) to use instead of the built-in shadow beast,
+//             e.g. "models/dragon.glb"  (put the file in a "models" folder)
+//   music     a music/sound file to play instead of the built-in rumble,
+//             e.g. "audio/boss-theme.mp3"
+//   video     a finished video to play instead of the 3D scene,
+//             e.g. "videos/dragon-intro.mp4"  (overrides everything else)
+
+export const CUTSCENES = [
+  {
+    id: "ember-tyrant",
+    title: "VARGAZ",
+    subtitle: "The Ember Tyrant",
+    color: "#ff5a1f",
+    duration: 15,
+    model: null,
+    music: null,
+    video: null,
+  },
+  {
+    id: "hollow-queen",
+    title: "MORVAINE",
+    subtitle: "Queen of the Hollow Crypt",
+    color: "#5ef2c4",
+    duration: 15,
+    model: null,
+    music: null,
+    video: null,
+  },
+];
