@@ -105,7 +105,7 @@ function setLayerTransform(p) {
 // drawing units -> world, plus an extra move / turn / scale about the figure's centre
 function figTransform(g, st) {
   const cx = (330 - FIG_BASE.x) * FIG_SCALE + PILLAR_AT.x, cy = (330 - FIG_BASE.y) * FIG_SCALE + PILLAR_AT.y;
-  g.translate(cx + st.dx, cy + st.dy); g.rotate(st.rot); g.scale(st.scale, st.scale); g.translate(-cx, -cy);
+  g.translate(cx + st.dx, cy + st.dy); g.rotate(st.rot); g.scale(st.scale * (st.sx ?? 1), st.scale * (st.sy ?? 1)); g.translate(-cx, -cy);
   g.translate(PILLAR_AT.x, PILLAR_AT.y); g.scale(FIG_SCALE, FIG_SCALE); g.translate(-FIG_BASE.x, -FIG_BASE.y);
 }
 function drawBody(g, variant, flutter, t) {
@@ -117,13 +117,84 @@ function drawBody(g, variant, flutter, t) {
     g.drawImage(img, 0, (y - B.y) * k, img.width, h * k, B.x + off, y, B.w, h + 0.6);
   }
 }
+const WING2_PIVOT = { x: 395, y: 196 };                   // his other shoulder
 function drawFigureParts(g, st, t) {                     // in drawing units
-  const variant = Math.floor(t * 8) % 3, P = LAYOUT.pivot, W = LAYOUT.wing;
+  const variant = Math.floor(t * 8) % 3, P = LAYOUT.pivot, W = LAYOUT.wing, LG = LAYOUT.leg, LP = LAYOUT.legPivot;
+  const a0 = g.globalAlpha;
+  if ((st.wing2a ?? 0) > 0.01) {                         // far wing: the near wing mirrored onto the other shoulder, a little smaller
+    g.save(); g.globalAlpha = a0 * st.wing2a;
+    g.translate(WING2_PIVOT.x, WING2_PIVOT.y); g.scale(-0.9, 0.9); g.rotate(st.wing2 ?? st.wing); g.translate(-P.x, -P.y);
+    g.drawImage(IMG["wing" + variant], W.x, W.y, W.w, W.h); g.restore();
+  }
   g.save(); g.translate(P.x, P.y); g.rotate(st.wing); g.translate(-P.x, -P.y);
   g.drawImage(IMG["wing" + variant], W.x, W.y, W.w, W.h); g.restore();
   drawBody(g, variant, st.flutter, t);
+  g.save(); g.translate(LP.x, LP.y); g.rotate(st.leg || 0); g.translate(-LP.x, -LP.y);
+  g.drawImage(IMG["leg" + variant], LG.x, LG.y, LG.w, LG.h); g.restore();
 }
-function drawPillarPart(g) { const L = LAYOUT.pillar; g.drawImage(IMG.pillar0, L.x, L.y, L.w, L.h); }
+// The pillar, redrawn in the same ink style as the ruins (drawing units; its top is where his foot rests)
+function drawPillarPart(g) {
+  const t = CURRENT_T, R = rng(404), INKC = "rgba(36,25,21,.95)";
+  const path = (pts, close = true) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); if (close) g.closePath(); };
+  const seg = (x1, y1, x2, y2, w = 1.3, a = 0.9) => { g.strokeStyle = `rgba(36,25,21,${a})`; g.lineWidth = w; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  const BASE = 628;
+  // shaft: front face + narrow side face
+  path([[248, 402], [340, 402], [340, BASE + 2], [248, BASE]]); g.fillStyle = PAPER; g.fill();
+  path([[340, 402], [362, 398], [362, BASE - 2], [340, BASE + 2]]); g.fillStyle = "#e3d6c3"; g.fill();
+  g.save(); path([[340, 402], [362, 398], [362, BASE - 2], [340, BASE + 2]]); g.clip();
+  for (let y = 380; y < BASE + 30; y += 6) seg(338, y, 364, y - 14, 1, 0.55); g.restore();          // side face shading
+  g.save(); path([[248, 402], [340, 402], [340, 422], [248, 420]]); g.clip();
+  for (let x = 240; x < 350; x += 5) seg(x, 400, x + 10, 424, 1, 0.5); g.restore();                // shadow under the capital
+  // stone courses and joints
+  for (const [y, j] of [[456, 300], [512, 271], [570, 318]]) { seg(248, y, 340, y, 1.6); seg(340, y, 362, y - 3, 1.4); seg(j, y - 54, j, y, 1.3, 0.8); }
+  seg(285, 570, 285, BASE, 1.3, 0.8);
+  // cracks and long glints like the columns
+  path([[262, 468], [270, 486], [266, 498], [281, 521], [279, 533]], false); g.strokeStyle = INKC; g.lineWidth = 1.2; g.stroke();
+  path([[270, 486], [284, 491]], false); g.stroke();
+  for (const [x1, y1, x2, y2] of [[300, 420, 326, 470], [256, 530, 276, 568], [310, 585, 330, 620]]) seg(x1, y1, x2, y2, 1, 0.45);
+  // chipped corner at the top-left of the shaft
+  path([[248, 402], [256, 402], [252, 416], [248, 418]]); g.fillStyle = "#e3d6c3"; g.fill(); g.strokeStyle = INKC; g.lineWidth = 1.2; g.stroke();
+  // outline of the shaft (water line is ragged)
+  g.strokeStyle = INKC; g.lineWidth = 2.6;
+  path([[248, 402], [248, BASE]], false); g.stroke(); path([[340, 402], [340, BASE + 2]], false); g.stroke(); path([[362, 398], [362, BASE - 2]], false); g.stroke();
+  g.lineWidth = 1.8; path([[244, BASE + 1], [258, BASE - 2], [272, BASE + 2], [290, BASE - 1], [310, BASE + 2], [330, BASE - 1], [346, BASE + 2], [366, BASE - 3]], false); g.stroke();
+  // carved band with the same U-motif as the big column base
+  path([[240, 380], [374, 380], [374, 402], [240, 402]]); g.fillStyle = PAPER; g.fill(); g.lineWidth = 2.2; g.stroke();
+  g.lineWidth = 1.3;
+  for (let x = 246; x < 366; x += 13) { g.beginPath(); g.moveTo(x, 384); g.lineTo(x, 396); g.arc(x + 4, 396, 4, Math.PI, 0, true); g.lineTo(x + 8, 384); g.stroke(); }
+  // moulding (ovolo) under the top slab
+  path([[232, 366], [382, 366], [378, 373], [374, 380], [240, 380], [236, 373]]); g.fillStyle = PAPER; g.fill(); g.lineWidth = 2.2; g.stroke();
+  g.lineWidth = 1.1; path([[236, 373], [378, 373]], false); g.stroke();
+  g.save(); path([[232, 366], [382, 366], [378, 373], [374, 380], [240, 380], [236, 373]]); g.clip();
+  for (let x = 228; x < 390; x += 5) seg(x, 373, x + 6, 382, 0.9, 0.45); g.restore();
+  // broken top slab (his foot rests on it)
+  const slab = [[226, 350], [350, 350], [358, 356], [368, 351], [377, 358], [388, 357], [388, 366], [226, 366]];
+  path(slab); g.fillStyle = PAPER; g.fill(); g.strokeStyle = INKC; g.lineWidth = 2.4; g.stroke();
+  seg(352, 352, 360, 364, 1, 0.7); seg(366, 354, 370, 365, 1, 0.7);
+  // vines hanging off the capital, swaying a little
+  const vine = (x0, y0, len, phase, n) => {
+    const pts = []; for (let i = 0; i <= 12; i++) { const k = i / 12; pts.push([x0 + Math.sin(t * 1.4 + phase + k * 3) * 6 * k + k * 4, y0 + len * k]); }
+    path(pts, false); g.strokeStyle = INKC; g.lineWidth = 1.2; g.stroke();
+    for (let i = 1; i <= n; i++) {
+      const k = i / (n + 1), [lx, ly] = pts[Math.round(k * 12)], side = i % 2 ? 1 : -1;
+      g.save(); g.translate(lx, ly); g.rotate(side * (0.9 + Math.sin(t * 2 + i) * 0.15)); g.scale(0.7, 0.7);
+      g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(6, 8, 0, 20); g.quadraticCurveTo(-6, 8, 0, 0);
+      g.fillStyle = PAPER; g.fill(); g.strokeStyle = INKC; g.lineWidth = 1.4; g.stroke();
+      g.beginPath(); g.moveTo(0, 2); g.lineTo(0, 17); g.lineWidth = 0.8; g.stroke(); g.restore();
+    }
+  };
+  vine(244, 372, 130, 0, 6); vine(258, 380, 80, 1.3, 4); vine(370, 366, 95, 2.1, 5);
+  // a tuft of leaves on the broken corners
+  for (const [x, y, k] of [[230, 350, -1], [384, 357, 1]]) for (let i = 0; i < 4; i++) {
+    g.save(); g.translate(x + i * 4 * k, y); g.rotate(-Math.PI / 2 + k * (0.3 + i * 0.35) + Math.sin(t * 1.6 + i) * 0.06); g.scale(0.6, 0.6);
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(6, 8, 0, 20); g.quadraticCurveTo(-6, 8, 0, 0); g.fillStyle = PAPER; g.fill(); g.strokeStyle = INKC; g.lineWidth = 1.4; g.stroke(); g.restore();
+  }
+  // little water ripples where it meets the water
+  g.lineWidth = 1.3;
+  for (const [x, w] of [[226, 14], [366, 18], [236, 8], [372, 9]]) { const yy = BASE + 6 + (w < 10 ? 6 : 0); seg(x - w / 2 + Math.sin(t * 2 + x) * 2, yy, x + w / 2 + Math.sin(t * 2 + x) * 2, yy, 1.2, 0.7); }
+  g.restore();
+}
 const AT_REST = { dx: 0, dy: 0, rot: 0, scale: 1 };
 
 function drawPillar() { ctx.save(); setLayerTransform(1); figTransform(ctx, AT_REST); drawPillarPart(ctx); ctx.restore(); }
@@ -212,8 +283,57 @@ function flyer(p, x, y, scale, rot, wing, alpha, blur = 0, sy = 1) {
   ctx.save(); setLayerTransform(p);
   ctx.translate(x, y); ctx.scale(1, sy); ctx.rotate(rot); ctx.scale(scale, scale); ctx.translate(-330, -330);
   ctx.filter = `brightness(0.18)${blur ? ` blur(${blur}px)` : ""}`; ctx.globalAlpha = alpha;
-  drawFigureParts(ctx, { wing, flutter: 14 }, CURRENT_T);
+  drawFigureParts(ctx, { wing, wing2: wing, wing2a: 1, leg: -0.6, flutter: 16 }, CURRENT_T);
   ctx.restore(); ctx.filter = "none";
+}
+function lightShafts(t, k = 1) {
+  setLayerTransform(1);
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  const shafts = [[520, 150, 0.11], [760, 260, 0.14], [1020, 120, 0.08]];
+  for (const [x0, w, a] of shafts) {
+    const flick = 0.85 + Math.sin(t * 0.9 + x0) * 0.15, dxs = 0.42;
+    const gr = ctx.createLinearGradient(x0, 0, x0 + 1700 * dxs, 1700);
+    gr.addColorStop(0, "rgba(255,246,226,0)"); gr.addColorStop(0.25, `rgba(255,246,226,${a * k * flick})`);
+    gr.addColorStop(0.8, `rgba(255,246,226,${a * k * flick * 0.8})`); gr.addColorStop(1, "rgba(255,246,226,0)");
+    ctx.fillStyle = gr; ctx.beginPath();
+    ctx.moveTo(x0, 0); ctx.lineTo(x0 + w, 0); ctx.lineTo(x0 + w * 1.4 + 1700 * dxs, 1700); ctx.lineTo(x0 + 1700 * dxs, 1700); ctx.closePath(); ctx.fill();
+  }
+  const pool = ctx.createRadialGradient(1180, 1150, 0, 1180, 1150, 650);         // light pooling where he lands
+  pool.addColorStop(0, `rgba(255,244,222,${0.13 * k})`); pool.addColorStop(1, "rgba(255,244,222,0)");
+  ctx.fillStyle = pool; ctx.fillRect(400, 400, 1600, 1500);
+  ctx.restore();
+}
+function tonePass(k = 1) {
+  setLayerTransform(1);
+  ctx.save(); ctx.globalCompositeOperation = "multiply";
+  const gr = ctx.createLinearGradient(0, 0, 0, WORLD.h);
+  gr.addColorStop(0, `rgba(118,88,66,${0.55 * k})`); gr.addColorStop(0.3, `rgba(150,118,92,${0.3 * k})`);
+  gr.addColorStop(0.62, `rgba(200,175,150,${0.08 * k})`); gr.addColorStop(0.82, `rgba(150,118,92,${0.25 * k})`); gr.addColorStop(1, `rgba(110,80,60,${0.5 * k})`);
+  ctx.fillStyle = gr; ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+  ctx.restore();
+}
+function motes(t, k = 1) {
+  setLayerTransform(1);
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  const R = rng(808);
+  for (let i = 0; i < 70; i++) {
+    const y0 = R() * 1600, sp = 8 + R() * 20, ph = R() * 6;
+    const y = (y0 + t * sp) % 1600, x = 560 + R() * 260 + y * 0.42 + Math.sin(t * 0.6 + ph) * 25;
+    const a = (0.25 + 0.35 * Math.sin(t * 2 + ph) ** 2) * k, r = 1.5 + R() * 2.5;
+    ctx.fillStyle = `rgba(255,248,230,${a})`; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  const G = rng(909);                                   // glints on the water
+  for (let i = 0; i < 40; i++) {
+    const x = 200 + G() * 2500, y = 1400 + G() * 330, ph = G() * 6, l = 10 + G() * 26;
+    const a = Math.max(0, Math.sin(t * 2.2 + ph)) ** 3 * 0.5 * k;
+    if (a < 0.02) continue;
+    ctx.strokeStyle = `rgba(255,250,236,${a})`; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l, y); ctx.stroke();
+  }
+  ctx.restore();
+}
+function atmosphere(t, k = 1, fgSoft = null) {      // light shafts are drawn earlier, behind the figure
+  if (fgSoft !== null) foreground(fgSoft);
+  tonePass(k); motes(t, k);
 }
 function puff(x, y, r, a, seed) {
   const R = rng(seed), n = 6 + Math.floor(R() * 3), lobes = [];
@@ -269,16 +389,24 @@ function figureDive(t) {
   const u = easeOutCubic(prog(t, T_C + 0.15, T_LAND));
   const p0 = { x: -1400, y: -1500 }, p1 = { x: -600, y: -160 };
   const dx = (1 - u) ** 2 * p0.x + 2 * (1 - u) * u * p1.x, dy = (1 - u) ** 2 * p0.y + 2 * (1 - u) * u * p1.y;
-  const rot = lerp(0.55, 0, smooth(u)) - Math.sin(clamp((u - 0.7) / 0.3) * Math.PI) * 0.12;
-  let wing = -0.12;
-  if (u > 0.55) wing = lerp(-0.12, 0.42, smooth(prog(u, 0.55, 0.88)));
-  if (u > 0.88) wing = lerp(0.42, 0, smooth(prog(u, 0.88, 1)));
-  return { dx, dy, rot, scale: lerp(1.55, 1, smooth(u)), wing, flutter: lerp(16, 9, u) };
+  const rot = lerp(0.6, 0, smooth(u)) - Math.sin(clamp((u - 0.7) / 0.3) * Math.PI) * 0.14;
+  const flap = Math.sin(t * 15) * 0.14 * (1 - smooth(prog(u, 0.5, 0.7)));
+  // wings: raised back in the dive -> thrown wide to brake -> folded on landing (far wing tucks behind him)
+  let wing = 0.32 + flap, wing2 = 0.32 + flap, wing2a = 1;
+  const brake = smooth(prog(u, 0.55, 0.85)), fold = smooth(prog(u, 0.86, 1));
+  wing = lerp(wing, 0.78 + Math.sin(t * 9) * 0.08, brake); wing2 = lerp(wing2, 0.74 + Math.sin(t * 9) * 0.08, brake);
+  wing = lerp(wing, 0, fold); wing2 = lerp(wing2, -0.5, fold); wing2a = 1 - smooth(prog(u, 0.9, 1));
+  // leg trails behind in the dive, reaches forward to land
+  let leg = lerp(-0.62, 0.22, smooth(prog(u, 0.5, 0.86))); leg = lerp(leg, 0, smooth(prog(u, 0.9, 1)));
+  const sy = lerp(1.1, 1, smooth(prog(u, 0.4, 0.8))), sx = lerp(0.95, 1, smooth(prog(u, 0.4, 0.8)));
+  return { dx, dy, rot, scale: lerp(1.55, 1, smooth(u)), sx, sy, wing, wing2, wing2a, leg, flutter: lerp(18, 9, u) };
 }
 function figureLanded(t) {
   const dt = t - T_LAND;
-  return { dx: 0, dy: 0, rot: 0, scale: 1 + 0.025 * Math.exp(-dt * 9) * Math.cos(dt * 18),
-    wing: -0.07 * Math.exp(-dt * 6) * Math.sin(dt * 14) + 0.012 * Math.sin(t * 1.3), flutter: 2.5 + 6 * Math.exp(-dt * 1.5) };
+  const sq = Math.exp(-dt * 9) * Math.cos(dt * 18);     // squash on impact, then settle
+  return { dx: 0, dy: 0, rot: 0, scale: 1, sx: 1 + 0.035 * sq, sy: 1 - 0.06 * sq,
+    wing: -0.07 * Math.exp(-dt * 6) * Math.sin(dt * 14) + 0.012 * Math.sin(t * 1.3), wing2a: 0,
+    leg: 0.05 * Math.exp(-dt * 6) * Math.sin(dt * 12), flutter: 2.5 + 6 * Math.exp(-dt * 1.5) };
 }
 
 // ===================================================================== shots
@@ -301,51 +429,52 @@ function render(t) {
     // A: the flooded ruins, an empty pillar
     const u = easeInOut(prog(t, 0, T_B1));
     setCam(lerp(1500, 1360, u), lerp(1000, 1300, u), lerp(0.7, 0.84, u));    // tilt down from the arches to the pillar
-    scene(t); mist(t, 0.8); ripples(t, false); drawReflection(null, t); drawPillar(); ripples(t, true); foreground();
+    scene(t); lightShafts(t); mist(t, 0.8); ripples(t, false); drawReflection(null, t); drawPillar(); ripples(t, true); atmosphere(t, 1, false);
   } else if (t < T_B2) {
     // B1: looking up into the arches; something huge tears past
     const u = prog(t, T_B1, T_B2);
     setCam(lerp(1230, 1300, u), lerp(640, 560, easeInOut(u)), 1.05);
-    scene(t);
+    scene(t); lightShafts(t);
     const b = prog(t, T_PASS, T_PASS_END);
     if (b > 0 && b < 1) {
       for (let i = 5; i >= 0; i--) {
         const bb = clamp(b - i * 0.035);
-        flyer(1.3, lerp(2600, 100, bb), lerp(200, 700, bb), 1.5, -0.55, 0.5 + Math.sin(bb * 20) * 0.15, i ? 0.15 : 0.95, i ? 10 : 2);
+        flyer(1.3, lerp(2600, 100, bb), lerp(200, 700, bb), 1.5, -0.55, 0.45 + Math.sin(t * 16 - i * 0.5) * 0.45, i ? 0.15 : 0.95, i ? 10 : 2);
       }
     }
     fallingLeaves(t, T_PASS + 0.2, 10, [700, 0, 2200, 300], 7);
+    tonePass(0.9); motes(t, 0.8);
   } else if (t < T_C) {
     // B2: wide over the water; his shadow sweeps across it
     const u = prog(t, T_B2, T_C);
     setCam(lerp(1450, 1400, u), lerp(1420, 1460, u), 0.88);
-    scene(t); mist(t, 0.8); ripples(t, false); drawReflection(null, t); drawPillar(); ripples(t, true);
+    scene(t); lightShafts(t); mist(t, 0.8); ripples(t, false); drawReflection(null, t); drawPillar(); ripples(t, true);
     const s = prog(t, T_SHADOW, T_SHADOW_END);
     if (s > 0 && s < 1) {
       ctx.save(); ctx.globalCompositeOperation = "multiply";
-      flyer(1, lerp(3300, -500, s), lerp(1700, 1800, s), 2.4, -0.25, 0.55 + Math.sin(s * 14) * 0.12, 0.3 * Math.sin(s * Math.PI) ** 0.4, 7, 0.34);
+      flyer(1, lerp(3300, -500, s), lerp(1700, 1800, s), 2.4, -0.25, 0.45 + Math.sin(t * 12) * 0.4, 0.3 * Math.sin(s * Math.PI) ** 0.4, 7, 0.34);
       ctx.restore(); ctx.globalCompositeOperation = "source-over";
     }
-    foreground();
+    atmosphere(t, 1, false);
     fallingLeaves(t, T_B2 - 0.4, 8, [300, 700, 2400, 1100], 9);
   } else if (t < T_D) {
     // C: the dive onto the pillar
     const u = prog(t, T_C, T_D);
     setCam(lerp(1210, 1170, u), lerp(1170, 1210, u), lerp(1.12, 1.24, easeInOut(u)));
-    scene(t); mist(t, 0.7); ripples(t, false);
+    scene(t); lightShafts(t); mist(t, 0.7); ripples(t, false);
     const st = t < T_LAND ? figureDive(t) : figureLanded(t);
     drawReflection(st, t); drawPillar();
     if (t < T_LAND) for (let i = 4; i >= 1; i--) { const g = figureDive(t - i * 0.028); g.alpha = 0.1; drawFigure(g, t); }
-    drawFigure(st, t); ripples(t, true); impact(t); foreground();
+    drawFigure(st, t); ripples(t, true); impact(t); atmosphere(t, 1, false);
     fallingLeaves(t, T_C - 1.2, 6, [300, 300, 2200, 900], 9);
   } else {
     // D: start on his reflection, tilt up the pillar to his face (background soft, like a focused lens)
     const u = easeInOut(prog(t, T_D, 13.0)), v = prog(t, 13.0, D);
     setCam(lerp(1170, 1195, u), lerp(1760, 1030, u) - v * 12, lerp(2.0, 2.05, u) + v * 0.15);
-    scene(t, true, 0.38); ripples(t, false, 0.45);
+    scene(t, true, 0.38); lightShafts(t, 0.9); ripples(t, false, 0.45);
     const st = figureLanded(t);
     drawReflection(st, t, 1.6); drawPillar(); drawFigure(st, t); ripples(t, true, 0.45); impact(t);
-    setLayerTransform(1); ctx.drawImage(IMG.bg_fg_soft, 0, 0, WORLD.w, WORLD.h);
+    setLayerTransform(1); ctx.drawImage(IMG.bg_fg_soft, 0, 0, WORLD.w, WORLD.h); tonePass(0.8); motes(t, 0.9);
     fallingLeaves(t, T_D + 0.5, 6, [900, 500, 1500, 800], 13, 0.7);
   }
 
@@ -399,7 +528,7 @@ document.getElementById("back").onclick = () => (location.href = pageUrl("../ind
 
 async function start() {
   LAYOUT = await (await fetch(ASSETS + "layout.json")).json();
-  const names = ["body0", "body1", "body2", "wing0", "wing1", "wing2", "pillar0", "shadow0", "bg_main", "bg_main_soft", "bg_fg", "bg_fg_soft"];
+  const names = ["body0", "body1", "body2", "wing0", "wing1", "wing2", "leg0", "leg1", "leg2", "pillar0", "shadow0", "bg_main", "bg_main_soft", "bg_fg", "bg_fg_soft"];
   const imgs = await Promise.all(names.map((n) => loadImg(ASSETS + n + ".webp")));
   names.forEach((n, i) => (IMG[n] = imgs[i]));
   await Promise.race([document.fonts.load('78px "IM Fell English SC"'), new Promise((r) => setTimeout(r, 2500))]);

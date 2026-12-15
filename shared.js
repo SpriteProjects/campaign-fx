@@ -16,7 +16,8 @@ export const IN_OBR =
     ? OBR.isAvailable
     : new URLSearchParams(location.search).has("obrref");
 
-// Build a link to another page of this add-on.
+// Build an absolute URL to another page of this add-on, so it works
+// whether the add-on is hosted at a domain root or in a sub-folder (GitHub Pages).
 export function pageUrl(file, params = {}) {
   const u = new URL(file, location.href);
   u.search = "";
