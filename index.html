@@ -116,7 +116,7 @@ if (!IN_OBR) {
   $("#demoNote").classList.remove("hidden");
   $("#role").textContent = "Previewing as the DM";
   showGM(true);
-  buildCutsceneList((id) => (location.href = pageUrl("cutscene.html", { id, demo: 1 })));
+  buildCutsceneList((id) => (location.href = pageUrl(CUTSCENES.find((c) => c.id === id)?.page || "cutscene.html", { id, demo: 1 })));
   $("#stopCutscene").onclick = () => status("In a game this closes the cutscene on everyone's screen.");
   $("#open3dMe").onclick = () => (location.href = pageUrl("view3d.html", { demo: 1 }));
   $("#open3dAll").onclick = () => (location.href = pageUrl("view3d.html", { demo: 1 }));

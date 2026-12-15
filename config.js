@@ -15,10 +15,18 @@
 //             e.g. "models/dragon.glb"  (put the file in a "models" folder)
 //   music     a music/sound file to play instead of the built-in rumble,
 //             e.g. "audio/boss-theme.mp3"
+//   page      a custom cutscene page, like the hand-drawn "drawn/sentinel.html"
 //   video     a finished video to play instead of the 3D scene,
 //             e.g. "videos/dragon-intro.mp4"  (overrides everything else)
 
 export const CUTSCENES = [
+  {
+    // Hand-drawn intro made from your sketch. "page" points to its own scene file.
+    id: "sentinel",
+    title: "The Winged Sentinel",
+    subtitle: "",
+    page: "drawn/sentinel.html",
+  },
   {
     id: "ember-tyrant",
     title: "VARGAZ",

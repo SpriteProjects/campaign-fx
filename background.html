@@ -16,6 +16,7 @@
 // Runs invisibly for every player in the room. It listens for the DM's
 // commands and opens the cutscene / 3D view on this player's screen.
 import { OBR, IN_OBR, CHANNEL, CUTSCENE_MODAL, VIEW3D_MODAL, pageUrl } from "./shared.js";
+import { CUTSCENES } from "./config.js";
 
 async function safeClose(id) {
   try { await OBR.modal.close(id); } catch (e) { /* wasn't open */ }
@@ -30,7 +31,7 @@ if (IN_OBR) {
         await safeClose(CUTSCENE_MODAL);
         await OBR.modal.open({
           id: CUTSCENE_MODAL,
-          url: pageUrl("cutscene.html", { id: String(data.id), t: Date.now() }),
+          url: pageUrl(CUTSCENES.find((c) => c.id === data.id)?.page || "cutscene.html", { id: String(data.id), t: Date.now() }),
           fullScreen: true,
           hidePaper: true,
         });
