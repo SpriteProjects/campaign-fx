@@ -163,7 +163,7 @@ function buildMap(item) {
   mat.map = loadTexture(item.image, item.name || "map", () => { mat.map = gridTexture(g.w, g.h); mat.needsUpdate = true; });
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);
   plane.rotation.x = -Math.PI / 2; plane.position.set(g.w / 2 - g.ox, 0, g.h / 2 - g.oy); plane.receiveShadow = true;
-  group.add(plane); group.position.set(g.ax, -0.01 + (item.zIndex || 0) * 1e-6, g.az); group.rotation.y = -g.rot;
+  group.add(plane); group.position.set(g.ax, mapHeight(item), g.az); group.rotation.y = -g.rot;
   scene.add(group);
   return { kind: "map", group, bounds: { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h } };
 }
@@ -247,9 +247,15 @@ function removeEntry(id) {
   e.removed = true; scene.remove(e.group); entries.delete(id);
 }
 
+// Owlbear's zIndex values can be huge (often timestamps), so stack overlapping
+// maps by their order instead: each one sits a hair above the one below it.
+let mapRank = new Map();
+function mapHeight(item) { return -0.012 + (mapRank.get(item.id) || 0) * 0.0004; }
+
 let framed = false;
 function sync(items) {
   const relevant = items.filter((i) => i.type === "IMAGE" && i.image && ["MAP", "CHARACTER", "MOUNT"].includes(i.layer));
+  mapRank = new Map(relevant.filter((i) => i.layer === "MAP").sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0)).map((i, n) => [i.id, n]));
   const seen = new Set();
   for (const item of relevant) {
     seen.add(item.id);
@@ -264,7 +270,7 @@ function sync(items) {
       if (e.kind === "map") {
         // same image, maybe moved/rotated: just reposition it
         const g = geom(item);
-        e.group.position.set(g.ax, -0.01 + (item.zIndex || 0) * 1e-6, g.az); e.group.rotation.y = -g.rot;
+        e.group.position.set(g.ax, mapHeight(item), g.az); e.group.rotation.y = -g.rot;
         e.bounds = { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h };
       }
       else e.target = tokenTarget(item).pos;
