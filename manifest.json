@@ -4,15 +4,15 @@
   "manifest_version": 1,
   "description": "3D view of your map with walking characters, plus DM-triggered boss cutscenes for every player.",
   "author": "Your DM",
-  "icon": "https://spriteprojects.github.io/campaign-fx/icon.svg",
+  "icon": "/campaign-fx/icon.svg",
   "action": {
     "title": "Campaign FX",
-    "icon": "https://spriteprojects.github.io/campaign-fx/icon.svg",
-    "popover": "https://spriteprojects.github.io/campaign-fx/index.html",
+    "icon": "/campaign-fx/icon.svg",
+    "popover": "/campaign-fx/index.html",
     "height": 560,
     "width": 380
   },
-  "background_url": "https://spriteprojects.github.io/campaign-fx/background.html",
+  "background_url": "/campaign-fx/background.html",
   "permissions": [
     {
       "name": "autoplay",
