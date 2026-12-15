@@ -28,11 +28,11 @@
 </head>
 <body>
   <div id="bar">
-    <div class="pill" id="title">🧊 3D view</div>
+    <div class="pill" id="title">3D view</div>
     <div class="pill" id="info" style="display:none"></div>
     <div class="spacer"></div>
-    <button class="pill" id="recenter">⌖ Recenter</button>
-    <button class="pill" id="close">✕ Close</button>
+    <button class="pill" id="recenter">Recenter</button>
+    <button class="pill" id="close">Close</button>
   </div>
   <div class="pill" id="help">Drag to rotate · Right-drag to pan · Scroll to zoom · Move tokens on the normal map and they walk here</div>
   <div id="empty">Open a scene with a map in Owlbear to see it in 3D.</div>
@@ -51,7 +51,7 @@ const FREEZE = params.has("at"); // testing: render a still frame
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: FREEZE });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NoToneMapping; // keep map colours true to Owlbear
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
@@ -68,8 +68,8 @@ controls.minDistance = 1.5;
 controls.maxDistance = 150;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-scene.add(new THREE.HemisphereLight(0xcfdcff, 0x2a2018, 1.1));
-const sun = new THREE.DirectionalLight(0xffe9cc, 2.0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
@@ -84,19 +84,38 @@ function loadGltf(url) {
   if (!gltfCache.has(url)) gltfCache.set(url, new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej)));
   return gltfCache.get(url);
 }
-function loadTexture(img) {
+// Track images that are loading or failed, and show it in the top bar.
+const loading = new Set(), failed = new Map();
+function updateStatus() {
+  const info = document.getElementById("info");
+  let msg = "";
+  if (failed.size) msg = `Couldn't load: ${[...new Set(failed.values())].join(", ")}. The image host blocked it, so a plain grid is shown instead.`;
+  else if (loading.size) msg = "Loading images…";
+  info.textContent = msg; info.style.display = msg ? "block" : "none";
+}
+function loadTexture(img, label = "image", onFail) {
   if (img.mime?.startsWith("video/")) {
     const v = document.createElement("video");
     Object.assign(v, { src: img.url, crossOrigin: "anonymous", loop: true, muted: true, playsInline: true });
     v.play().catch(() => {});
     const t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
-  const t = texLoader.load(img.url); t.colorSpace = THREE.SRGBColorSpace;
+  loading.add(img.url); updateStatus();
+  const t = texLoader.load(img.url,
+    () => { loading.delete(img.url); failed.delete(img.url); updateStatus(); },
+    undefined,
+    (err) => { console.warn("Image failed to load", label, img.url, err); loading.delete(img.url); failed.set(img.url, label); updateStatus(); onFail?.(); });
+  t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
 }
-function hashColor(str) {
-  let h = 0; for (const ch of str || "?") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return new THREE.Color().setHSL((h % 360) / 360, 0.65, 0.55);
+function gridTexture(wSq, hSq) {
+  const px = 32, c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(wSq * px)); c.height = Math.max(1, Math.round(hSq * px));
+  const g = c.getContext("2d"); g.fillStyle = "#3a3d48"; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = "rgba(255,255,255,.18)"; g.lineWidth = 1;
+  for (let x = 0; x <= c.width; x += px) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, c.height); g.stroke(); }
+  for (let y = 0; y <= c.height; y += px) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(c.width, y + 0.5); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function labelSprite(text) {
   const c = document.createElement("canvas"), g = c.getContext("2d");
@@ -140,7 +159,8 @@ function setOpacity(obj, opacity) {
 function buildMap(item) {
   const g = geom(item);
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ map: loadTexture(item.image), roughness: 0.95 });
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+  mat.map = loadTexture(item.image, item.name || "map", () => { mat.map = gridTexture(g.w, g.h); mat.needsUpdate = true; });
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), mat);
   plane.rotation.x = -Math.PI / 2; plane.position.set(g.w / 2 - g.ox, 0, g.h / 2 - g.oy); plane.receiveShadow = true;
   group.add(plane); group.position.set(g.ax, -0.01 + (item.zIndex || 0) * 1e-6, g.az); group.rotation.y = -g.rot;
@@ -155,16 +175,16 @@ function tokenTarget(item) {
 
 function buildStandee(item, size) {
   const group = new THREE.Group();
-  const ring = hashColor(item.name);
   const base = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.42, size * 0.46, 0.08, 40),
     new THREE.MeshStandardMaterial({ color: 0x1b1d26, roughness: 0.5, metalness: 0.4 }));
   base.position.y = 0.04; base.castShadow = base.receiveShadow = true; group.add(base);
-  const edge = new THREE.Mesh(new THREE.TorusGeometry(size * 0.44, 0.025, 8, 48), new THREE.MeshStandardMaterial({ color: ring, emissive: ring, emissiveIntensity: 0.5 }));
+  const edge = new THREE.Mesh(new THREE.TorusGeometry(size * 0.44, 0.025, 8, 48), new THREE.MeshStandardMaterial({ color: 0xc9ccd6, roughness: 0.5 }));
   edge.rotation.x = Math.PI / 2; edge.position.y = 0.08; group.add(edge);
   const pivot = new THREE.Group(); pivot.position.y = 0.08; group.add(pivot);
-  const tex = loadTexture(item.image);
+  const tex = loadTexture(item.image, item.name || "token");
   const card = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.92, size * 0.92),
-    new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, roughness: 0.7 }));
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, roughness: 0.7,
+      emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 })); // keeps token art readable when side-lit
   card.position.y = size * 0.46; card.castShadow = true;
   card.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
   pivot.add(card);
@@ -353,9 +373,8 @@ function runDemo() {
   const items = [map,
     tok("a", "Fighter", "#4a7bd1", "⚔", 3, 6), tok("b", "Wizard", "#8a4ad1", "✦", 4, 7), tok("c", "Ranger", "#3e9b5a", "➶", 3, 8),
     tok("d", "Ogre", "#b8432f", "☠", 14, 6, true, 2), tok("e", "Hidden goblin", "#6b8f2a", "☠", 16, 11, false)];
-  document.getElementById("info").style.display = "block";
-  document.getElementById("info").textContent = "Preview: tokens wander on their own · the faded goblin is hidden from players";
-  document.getElementById("close").textContent = "← Back";
+  document.getElementById("title").textContent = "3D view (preview: tokens move on their own; the faded goblin is hidden from players)";
+  document.getElementById("close").textContent = "Back";
   document.getElementById("close").onclick = () => (location.href = pageUrl("index.html"));
   sync(items);
   if (FREEZE) return;
