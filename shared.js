@@ -16,13 +16,13 @@ export const IN_OBR =
     ? OBR.isAvailable
     : new URLSearchParams(location.search).has("obrref");
 
-// Build an absolute URL to another page of this add-on, so it works
-// whether the add-on is hosted at a domain root or in a sub-folder (GitHub Pages).
+// Build a link to another page of this add-on.
 export function pageUrl(file, params = {}) {
   const u = new URL(file, location.href);
   u.search = "";
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  return u.href;
+  // Owlbear joins paths onto the site's address, so give it "/folder/page.html?..."
+  return u.pathname + u.search;
 }
 
 // Resolve a file path from config/metadata ("models/knight.glb" or a full https URL).
