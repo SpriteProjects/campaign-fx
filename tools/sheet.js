@@ -245,7 +245,7 @@ export default async function (root, { me, params, setTitle }) {
       await store.dm((x) => { const have = x.inventory.find((i) => i.name.toLowerCase() === n.toLowerCase()); if (have) have.qty = Number(have.qty) + qty; else x.inventory.push(newItem(n, { qty, ...(heal ? { heal, note: `Heals ${heal}` } : {}) })); });
       if (c.playerId) send("notify", { text: `${c.name} received ${qty > 1 ? qty + " × " : ""}${n}`, variant: "INFO" }, c.playerId); },
     delitem: (b) => store.dm((x) => x.inventory.splice(+b.dataset.i, 1)),
-    delchar: async () => { if (!confirm(`Delete ${c.name}? This can't be undone (unless you have a backup).`)) return; await updateDB((d) => { d.characters = d.characters.filter((x) => x.id !== c.id); }); },
+    delchar: async () => { if (!confirm(`Delete ${c.name}? This can't be undone (unless you have a backup).`)) return; await updateDB((d) => { d.characters = d.characters.filter((x) => x.id !== c.id); d.combat.order = d.combat.order.filter((o) => o.charId !== c.id); }); },
   };
   const refresh = mountView(root, render, {
     acts,

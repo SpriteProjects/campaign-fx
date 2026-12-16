@@ -21,6 +21,10 @@
   #menu button.pick { width: 100%; display: flex; justify-content: space-between; gap: 10px; background: transparent; color: var(--text); border: 1px solid transparent; padding: 7px 8px; text-align: left; }
   #menu button.pick:hover, #menu button.pick:focus-visible { background: var(--panel); border-color: var(--line); filter: none; }
   #menu button.pick span:last-child { color: var(--muted); font-weight: 400; font-size: 12px; }
+  #menu .item { display: flex; align-items: center; gap: 4px; }
+  #menu .item .pick { flex: 1; min-width: 0; }
+  #menu .del { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 4px 8px; font-weight: 400; font-size: 12px; }
+  #menu .del:hover, #menu .del:focus-visible { color: var(--bad); border-color: var(--line); filter: none; }
   /* preview outside Owlbear: a pretend table with floating windows */
   body.desk { min-height: 100vh; background: #14161f; }
   body.desk #launch { position: fixed; left: 14px; top: 14px; width: auto; max-width: 600px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; z-index: 1000; }
@@ -76,11 +80,20 @@ function renderMenu() {
   $("#menu").classList.toggle("hidden", !menuOpen);
   if (!menuOpen) return;
   const list = chars();
-  $("#menu").innerHTML = (list.length ? list.map((c) => `<button class="pick" data-open="${esc(c.id)}"><span>${esc(c.name)}</span><span>${esc([c.cls, c.level ? "level " + c.level : "", m.isGM ? c.playerName || (c.playerId ? "" : "no player") : ""].filter(Boolean).join(" · "))}</span></button>`).join("")
+  $("#menu").innerHTML = (list.length ? list.map((c) => `<div class="item"><button class="pick" data-open="${esc(c.id)}"><span>${esc(c.name)}</span><span>${esc([c.cls, c.level ? "level " + c.level : "", m.isGM ? c.playerName || (c.playerId ? "" : "no player") : ""].filter(Boolean).join(" · "))}</span></button>
+    ${m.isGM ? `<button class="del" data-del="${esc(c.id)}" aria-label="Delete ${esc(c.name)}" title="Delete ${esc(c.name)}">Delete</button>` : ""}</div>`).join("")
     : `<div class="empty">${m.isGM ? "No characters yet." : "Your DM hasn't given you a character yet."}</div>`)
     + (m.isGM ? `<button class="pick" data-new="1"><span>New character</span><span>opens a blank sheet</span></button>` : "");
 }
 $("#menu").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    const c = chars().find((x) => x.id === del.dataset.del); if (!c) return;
+    if (!confirm(`Delete ${c.name}? Their sheet and inventory will be gone (unless you have a backup).`)) return;
+    await updateDB((d) => { d.characters = d.characters.filter((x) => x.id !== c.id); d.combat.order = d.combat.order.filter((o) => o.charId !== c.id); });
+    if (IN_OBR) { try { await OBR.popover.close(`com.campaignfx/w/sheet-${c.id}`); } catch {} } else window.postMessage({ cfx: "close", id: `com.campaignfx/w/sheet-${c.id}` }, "*");
+    return;
+  }
   const o = e.target.closest("[data-open]"), n = e.target.closest("[data-new]");
   if (o || n) { menuOpen = false; document.querySelector('[data-tool="characters"]').setAttribute("aria-expanded", "false"); renderMenu(); fit(); }
   if (o) openWindow("sheet", { id: o.dataset.open });
