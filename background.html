@@ -16,16 +16,33 @@
 // Runs invisibly for every player in the room. It listens for the DM's
 // commands and opens the cutscene / 3D view on this player's screen.
 import { OBR, IN_OBR, CHANNEL, CUTSCENE_MODAL, VIEW3D_MODAL, pageUrl } from "./shared.js";
-import { CUTSCENES } from "./config.js";
+import * as CFG from "./config.js";
+import { rollText } from "./party.js";
+const CUTSCENES = CFG.CUTSCENES || [];
+const STORY_MODAL = "com.campaignfx/story";
 
 async function safeClose(id) {
   try { await OBR.modal.close(id); } catch (e) { /* wasn't open */ }
 }
 
 if (IN_OBR) {
-  OBR.onReady(() => {
+  OBR.onReady(async () => {
+    const isGM = (await OBR.player.getRole()) === "GM";
     OBR.broadcast.onMessage(CHANNEL, async ({ data }) => {
       if (!data || typeof data !== "object") return;
+
+      if (data.type === "roll" && data.entry) {
+        const e = data.entry;
+        if (e.priv && (await OBR.player.getRole()) !== "GM") return;     // private DM rolls stay with the DM
+        OBR.notification.show(rollText(e) + (e.priv ? " (private)" : ""), e.crit ? "SUCCESS" : e.fumble ? "ERROR" : "DEFAULT");
+        return;
+      }
+      if (data.type === "story") {
+        await safeClose(STORY_MODAL);
+        await OBR.modal.open({ id: STORY_MODAL, url: pageUrl("story.html", { id: String(data.id), t: Date.now() }), fullScreen: true, hidePaper: true });
+        return;
+      }
+      if (data.type === "stop-story") { await safeClose(STORY_MODAL); return; }
 
       if (data.type === "cutscene") {
         await safeClose(CUTSCENE_MODAL);

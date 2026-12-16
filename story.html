@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Story cutscene</title>
+<script type="importmap">
+{"imports":{"@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"}}
+</script>
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #f3ebde; font: 16px/1.4 system-ui, sans-serif; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #card { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 8vh 12vw; }
+  #card .t { font-family: "IM Fell English SC", Georgia, serif; font-size: clamp(28px, 5vw, 64px); letter-spacing: .06em; }
+  #card .s { font-family: "IM Fell English", Georgia, serif; font-style: italic; font-size: clamp(16px, 2.2vw, 26px); margin-top: 14px; color: #cfc6b6; }
+  #choice { position: fixed; left: 0; right: 0; bottom: 0; padding: 28px 6vw 34px; display: none; flex-direction: column; align-items: center; gap: 14px;
+    background: linear-gradient(to top, rgba(0,0,0,.88), rgba(0,0,0,.6) 70%, transparent); }
+  #prompt { font-family: "IM Fell English", Georgia, serif; font-size: clamp(18px, 2.2vw, 26px); text-align: center; max-width: 900px; }
+  #who { font-size: 13px; color: #b9b2a5; }
+  #opts { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  #opts button { font: 600 17px system-ui, sans-serif; color: #f3ebde; background: rgba(20,18,16,.85); border: 1px solid #8a7f6e; border-radius: 10px;
+    padding: 14px 22px; min-width: 220px; cursor: pointer; }
+  #opts button:hover:not(:disabled), #opts button:focus-visible { border-color: #f3ebde; outline: none; }
+  #opts button:disabled { opacity: .45; cursor: default; }
+  #opts button.picked { opacity: 1; border-color: #f3ebde; background: rgba(60,54,46,.95); }
+  #timer { height: 3px; width: min(600px, 80vw); background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; display: none; }
+  #timer > div { height: 100%; background: #f3ebde; width: 100%; }
+  .chip { position: fixed; right: 18px; top: 18px; z-index: 5; font: 13px system-ui, sans-serif; color: #ddd; background: rgba(0,0,0,.55);
+    border: 1px solid rgba(255,255,255,.2); border-radius: 99px; padding: 6px 12px; cursor: pointer; }
+</style>
+</head>
+<body>
+<video id="vid" playsinline></video>
+<div id="card"><div><div class="t" id="cardT"></div><div class="s" id="cardS"></div></div></div>
+<div id="choice"><div id="prompt"></div><div id="who"></div><div id="opts"></div><div id="timer"><div></div></div></div>
+<div class="chip" id="skip">Skip</div>
+
+<script type="module">
+import { OBR, IN_OBR, NS, CHANNEL, pageUrl, assetUrl } from "./shared.js";
+import * as CFG from "./config.js";
+import { getParty, read, write, STORY_KEY } from "./party.js";
+
+const STORY_MODAL = `${NS}/story`;
+const params = new URLSearchParams(location.search);
+const story = (CFG.STORIES || []).find((s) => s.id === params.get("id")) || (CFG.STORIES || [])[0];
+const $ = (s) => document.getElementById(s);
+const vid = $("vid");
+let isGM = !IN_OBR, myId = "", party = { characters: [] }, node = null, waitingFor = null;
+const decided = new Map();          // node id -> option index, from any player (arrives by broadcast)
+let skipNow = null;
+
+function chooserChar(spec) {
+  if (!spec || spec === "any" || spec === "dm") return null;
+  return party.characters.find((c) => c.name.toLowerCase() === String(spec).toLowerCase() || c.id === spec) || null;
+}
+function canChoose(spec) {
+  if (isGM) return true;
+  if (spec === "any") return true;
+  if (spec === "dm") return false;
+  const c = chooserChar(spec);
+  return c ? c.playerId === myId : true;         // nobody linked to that character: anyone may choose
+}
+function chooserName(spec) { if (spec === "dm") return "the DM"; if (spec === "any") return "anyone"; return chooserChar(spec)?.name || spec || "anyone"; }
+
+function hideAll() { $("card").style.display = "none"; $("choice").style.display = "none"; }
+function showCard(t, s) { hideAll(); vid.style.display = "none"; $("cardT").textContent = t || ""; $("cardS").textContent = s || ""; $("card").style.display = "flex"; }
+const wait = (ms) => new Promise((r) => { const t = setTimeout(r, ms); skipNow = () => { clearTimeout(t); r(); }; });
+
+function playVideo(src) {
+  return new Promise((resolve) => {
+    hideAll(); vid.style.display = "block"; vid.src = assetUrl(src); vid.currentTime = 0;
+    vid.onended = () => resolve(true); vid.onerror = () => resolve(false);
+    skipNow = () => { vid.pause(); resolve(true); };
+    vid.play().catch(() => { vid.muted = true; vid.play().catch(() => resolve(false)); });
+  });
+}
+
+async function run(id) {
+  while (id) {
+    node = story.nodes[id]; if (!node) break;
+    if (node.video) { const ok = await playVideo(node.video); if (!ok && node.card) { showCard(node.card, node.sub); await wait((node.seconds || 4) * 1000); } }
+    else if (node.card) { showCard(node.card, node.sub); await wait((node.seconds || 4) * 1000); }
+    if (node.choice) { const pick = await choose(id, node.choice); id = node.choice.options[pick].next; continue; }
+    if (node.end) break;
+    id = node.next;
+  }
+  finish();
+}
+
+function choose(nodeId, ch) {
+  return new Promise((resolve) => {
+    let timerId = null;
+    $("choice").style.display = "flex"; $("prompt").textContent = ch.prompt || "";
+    const mine = canChoose(ch.chooser);
+    $("who").textContent = mine ? (isGM && ch.chooser !== "dm" && ch.chooser !== "any" && chooserChar(ch.chooser)?.playerId ? `${chooserName(ch.chooser)} decides. You can choose for them.` : "Your choice.")
+      : `Waiting for ${chooserName(ch.chooser)} to choose…`;
+    $("opts").innerHTML = ch.options.map((o, i) => `<button data-i="${i}" ${mine ? "" : "disabled"}>${o.label.replace(/[&<>]/g, "")}</button>`).join("");
+    const done = (i, fromHere) => {
+      if (waitingFor !== nodeId) return; waitingFor = null; clearInterval(timerId);
+      $("opts").querySelectorAll("button").forEach((b, k) => { b.disabled = true; if (k === i) b.classList.add("picked"); });
+      $("who").textContent = fromHere ? "" : `${chooserName(ch.chooser)} chose.`;
+      setTimeout(() => resolve(i), 1200);
+    };
+    waitingFor = nodeId;
+    $("opts").querySelectorAll("button").forEach((b) => (b.onclick = () => submit(nodeId, ch, +b.dataset.i).then(() => done(+b.dataset.i, true))));
+    if (mine) $("opts").querySelector("button")?.focus();
+    // a choice someone already made while this player was still watching
+    if (decided.has(nodeId)) return done(decided.get(nodeId), false);
+    onDecided = (n, i) => { if (n === nodeId) done(i, false); };
+    if (ch.seconds && ch.default !== undefined) {        // optional countdown, then the default option
+      $("timer").style.display = "block"; const bar = $("timer").firstElementChild, t0 = Date.now();
+      timerId = setInterval(() => { const f = 1 - (Date.now() - t0) / (ch.seconds * 1000); bar.style.width = `${Math.max(0, f) * 100}%`;
+        if (f <= 0 && isGM) { clearInterval(timerId); submit(nodeId, ch, ch.default).then(() => done(ch.default, true)); } }, 100);
+    } else $("timer").style.display = "none";
+  });
+}
+let onDecided = () => {};
+async function submit(nodeId, ch, i) {
+  decided.set(nodeId, i);
+  const who = isGM ? "the DM" : chooserChar(ch.chooser)?.name || "a player";
+  if (IN_OBR) await OBR.broadcast.sendMessage(CHANNEL, { type: "story-choice", story: story.id, node: nodeId, option: i }, { destination: "REMOTE" });
+  const s = await read(STORY_KEY, { log: [], flags: {} });
+  s.log = [{ at: Date.now(), story: story.title || story.id, prompt: ch.prompt, choice: ch.options[i].label, by: who }, ...(s.log || [])].slice(0, 40);
+  s.flags = { ...(s.flags || {}), [`${story.id}.${nodeId}`]: ch.options[i].flag || ch.options[i].label };
+  await write(STORY_KEY, s);
+}
+function finish() {
+  hideAll(); vid.pause();
+  if (IN_OBR) OBR.modal.close(STORY_MODAL); else showCard("End of the cutscene", "Close this tab or press Back.");
+}
+$("skip").onclick = () => skipNow?.();
+addEventListener("keydown", (e) => { if (e.key === "Escape") skipNow?.(); });
+
+async function start() {
+  if (!story) { showCard("No story cutscenes yet", "Add one to STORIES in config.js."); return; }
+  party = await getParty();
+  run(story.start);
+}
+if (IN_OBR) {
+  OBR.onReady(async () => {
+    isGM = (await OBR.player.getRole()) === "GM"; myId = await OBR.player.getId();
+    OBR.broadcast.onMessage(CHANNEL, ({ data }) => {
+      if (data?.type === "story-choice" && data.story === story?.id) { decided.set(data.node, data.option); onDecided(data.node, data.option); }
+    });
+    start();
+  });
+} else start();
+</script>
+</body>
+</html>

@@ -41,6 +41,20 @@
   #status { font-size: 12px; color: var(--muted); min-height: 16px; }
   .hidden { display: none !important; }
   .demo-note { font-size: 12px; color: var(--muted); background: #1a1e2c; border: 1px dashed var(--line); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+  .hpbar { height: 10px; border-radius: 99px; background: #1a1e2c; border: 1px solid var(--line); overflow: hidden; margin-top: 4px; }
+  .hpbar > div { height: 100%; } .hp-good { background: #5fbf7a; } .hp-warn { background: #e0b44c; } .hp-bad { background: #e0605a; }
+  .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+  .stats button { padding: 5px 0; display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+  .stats small { font-size: 10px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .inv { list-style: none; padding: 0; margin: 4px 0 0; font-size: 13px; }
+  .inv li { border-top: 1px solid var(--line); padding: 5px 0; display: flex; gap: 8px; } .inv li:first-child { border-top: 0; }
+  .dicebtns { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .dicebtns button { padding: 7px 0; }
+  .log { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; } .log li { border-top: 1px solid var(--line); padding: 5px 0; font-size: 13px; }
+  .log li:first-child { border-top: 0; } .log .total { font-weight: 700; } .log .detail { color: var(--muted); font-size: 12px; }
+  .crit { color: #5fbf7a; } .fumble { color: #e0605a; } .priv { border: 1px dashed #e0b44c; color: #e0b44c; border-radius: 6px; padding: 0 5px; font-size: 11px; margin-left: 4px; }
+  h3 { font-size: 12px; color: var(--muted); margin: 10px 0 4px; } label.muted { display: inline-flex; gap: 4px; align-items: center; }
+  input[type=radio], input[type=checkbox] { width: auto; margin: 0; }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: 12px; margin: 2px 4px 0 0; }
 </style>
 </head>
 <body>
@@ -53,10 +67,24 @@
     In a real game they play on <b>every</b> player's screen at once.
   </div>
 
+  <!-- players: their own character -->
+  <section id="mine" class="hidden"><h2 id="mineName">Your character</h2><div id="mineBody"></div></section>
+
+  <!-- DM only -->
+  <section id="dmScreen" class="hidden">
+    <h2>DM screen</h2>
+    <p class="muted" style="margin-bottom:10px">Everyone's hit points, stats, conditions and inventories, plus monster HP and the story choices players have made.</p>
+    <div class="btns"><button id="openDm">Open DM screen</button></div>
+  </section>
+
+  <section id="diceBox"><h2>Dice</h2><div id="dice"></div></section>
+
   <!-- DM only -->
   <section id="cutscenes" class="hidden">
     <h2>Boss cutscenes</h2>
     <div id="cutsceneList"></div>
+    <h3>Story cutscenes (with choices)</h3>
+    <div id="storyList"></div>
     <div class="btns" style="margin-top:10px">
       <button class="ghost" id="stopCutscene">Stop cutscene for everyone</button>
     </div>
@@ -92,7 +120,15 @@
 <script type="module">
 import { OBR, IN_OBR, CHANNEL, MODEL_KEY, VIEW3D_MODAL, pageUrl } from "./shared.js";
 import * as CFG from "./config.js";
-const CUTSCENES = CFG.CUTSCENES || [], SCENES = CFG.SCENES || [];
+import { ABILITIES, ABILITY_NAMES, mod, fmtMod, watch, PARTY_KEY } from "./party.js";
+import { mountDice } from "./dice-ui.js";
+const CUTSCENES = CFG.CUTSCENES || [], SCENES = CFG.SCENES || [], STORIES = CFG.STORIES || [];
+function buildStoryList(onPlay) {
+  $("#storyList").innerHTML = STORIES.map((s) => `<div class="row"><div class="grow"><div class="name">${esc(s.title || s.id)}</div>
+    <div class="sub">${Object.values(s.nodes).filter((n) => n.choice).length} choice point(s)</div></div><button data-story="${esc(s.id)}">Play</button></div>`).join("")
+    || `<p class="muted">None yet. Add them to STORIES in config.js.</p>`;
+  $("#storyList").querySelectorAll("[data-story]").forEach((b) => b.addEventListener("click", () => onPlay(b.dataset.story)));
+}
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -114,9 +150,27 @@ function buildCutsceneList(onPlay) {
 }
 
 function showGM(isGM) {
-  for (const id of ["#cutscenes", "#models", "#scenes", "#open3dAll", "#close3dAll"]) {
+  for (const id of ["#cutscenes", "#models", "#scenes", "#dmScreen", "#open3dAll", "#close3dAll"]) {
     $(id).classList.toggle("hidden", !isGM);
   }
+}
+
+// ---------------- A player's own character (read-only: the DM edits it) ----------------
+function renderMine(c, dice) {
+  if (!c) { $("#mineName").textContent = "Your character"; $("#mineBody").innerHTML = `<p class="muted">Your DM hasn't linked a character to you yet.</p>`; return; }
+  const f = c.hp / Math.max(1, c.maxHp), cls = f > 0.5 ? "hp-good" : f > 0.25 ? "hp-warn" : "hp-bad";
+  $("#mineName").textContent = c.name;
+  $("#mineBody").innerHTML = `
+    <div class="sub">${esc([c.cls, c.level ? "level " + c.level : ""].filter(Boolean).join(", "))} · AC ${c.ac} · Speed ${c.speed} ft</div>
+    <div style="margin-top:6px"><b style="font-size:18px">${c.hp} / ${c.maxHp}</b> HP${c.tempHp ? ` <span class="muted">+${c.tempHp} temp</span>` : ""}</div>
+    <div class="hpbar"><div class="${cls}" style="width:${Math.max(0, Math.min(100, 100 * f))}%"></div></div>
+    ${c.conditions.length ? `<div style="margin-top:6px">${c.conditions.map((k) => `<span class="pill">${esc(k)}</span>`).join("")}</div>` : ""}
+    <div class="stats">${ABILITIES.map((a) => `<button class="ghost" data-roll-ab="${a}" title="Roll a ${ABILITY_NAMES[a]} check"><small>${a}</small>${fmtMod(mod(c.abilities[a]))}</button>`).join("")}</div>
+    <h3>Inventory${c.gold ? ` · ${c.gold} gold` : ""}</h3>
+    <ul class="inv">${c.inventory.length ? c.inventory.map((it) => `<li><span style="flex:1">${esc(it.name)}${it.note ? ` <span class="muted">${esc(it.note)}</span>` : ""}</span><span class="muted">×${it.qty}</span></li>`).join("") : `<li class="muted">Empty</li>`}</ul>`;
+  $("#mineBody").querySelectorAll("[data-roll-ab]").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.rollAb, m = mod(c.abilities[a]); dice.doRoll(`d20${m ? fmtMod(m) : ""}`, `${ABILITY_NAMES[a]} check`);
+  }));
 }
 
 // ---------------- Demo mode (page opened outside Owlbear) ----------------
@@ -127,10 +181,13 @@ if (!IN_OBR) {
   showGM(true);
   buildCutsceneList((id) => (location.href = pageUrl(CUTSCENES.find((c) => c.id === id)?.page || "cutscene.html", { id, demo: 1 })));
   $("#stopCutscene").onclick = () => status("In a game this closes the cutscene on everyone's screen.");
+  buildStoryList((id) => (location.href = pageUrl("story.html", { id, demo: 1 })));
   $("#open3dMe").onclick = () => (location.href = pageUrl("view3d.html", { demo: 1 }));
   $("#open3dAll").onclick = () => (location.href = pageUrl("view3d.html", { demo: 1 }));
   $("#close3dAll").onclick = () => status("In a game this closes the 3D view for everyone.");
   $("#tokenList").innerHTML = `<p class="muted">Inside Owlbear, your character tokens are listed here.</p>`;
+  $("#openDm").onclick = () => (location.href = pageUrl("dm.html"));
+  mountDice($("#dice"), { who: () => "DM", byId: "menu", isGM: true, status });
   $("#mapList").innerHTML = SCENES.length ? SCENES.map((s) => `
     <div class="row"><div class="grow"><div class="name">${esc(s.name)}</div><div class="sub">${esc(s.model)}</div></div>
     <button data-preview="${esc(s.model)}">Preview</button></div>`).join("") : `<p class="muted">Inside Owlbear, your maps are listed here.</p>`;
@@ -153,13 +210,22 @@ if (IN_OBR) {
     $("#open3dMe").onclick = () =>
       OBR.modal.open({ id: VIEW3D_MODAL, url: pageUrl("view3d.html", { t: Date.now() }), fullScreen: true });
 
-    if (!isGM) return;
+    const myId = await OBR.player.getId();
+    let myChar = null;
+    const dice = mountDice($("#dice"), { who: () => (isGM ? "DM" : myChar?.name || name), byId: myId, isGM, status });
+    if (!isGM) {
+      $("#mine").classList.remove("hidden");
+      watch(PARTY_KEY, { characters: [] }, (p) => { myChar = p.characters.find((c) => c.playerId === myId) || null; renderMine(myChar, dice); });
+      return;
+    }
+    $("#openDm").onclick = () => OBR.modal.open({ id: "com.campaignfx/dm", url: pageUrl("dm.html", { t: Date.now() }), width: 1180, height: 820 });
 
     buildCutsceneList(async (id) => {
       await send({ type: "cutscene", id });
       status("Cutscene playing for everyone.");
     });
-    $("#stopCutscene").onclick = async () => { await send({ type: "stop-cutscene" }); status("Cutscene stopped."); };
+    $("#stopCutscene").onclick = async () => { await send({ type: "stop-cutscene" }); await send({ type: "stop-story" }); status("Cutscene stopped."); };
+    buildStoryList(async (id) => { await send({ type: "story", id }); status("Story cutscene playing for everyone."); });
     $("#open3dAll").onclick = async () => { await send({ type: "open-3d" }); status("3D view opened for everyone."); };
     $("#close3dAll").onclick = async () => { await send({ type: "close-3d" }); status("3D view closed for everyone."); };
 

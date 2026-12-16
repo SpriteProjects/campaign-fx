@@ -67,3 +67,40 @@ export const SCENES = [
     previewTokens: "Fighter,19,3;Ranger,21,3;The Winged Sentinel,18,15,1,#2b2b33",
   },
 ];
+
+// =====================================================================
+//  STORY CUTSCENES (with choices, like Telltale or Minecraft Story Mode)
+//  A story is a set of nodes. Each node plays a video (or shows a text card), then goes to
+//  `next`, offers a `choice`, or `end`s. While a choice is open the cutscene waits; only the
+//  chooser's player can pick (the DM can always pick for them). Everyone sees the result.
+//    video    a video file in the repo, e.g. "videos/opening_1.mp4"
+//    card     big text on black (also shown if the video is missing), with `sub` underneath
+//    seconds  how long a card stays up
+//    choice   { prompt, chooser, options: [{ label, next }], seconds?, default? }
+//             chooser = a character's name as written on the DM screen, "any", or "dm".
+//             If nobody is linked to that character yet, anyone can choose.
+//  Every choice is recorded on the DM screen under Story choices.
+// =====================================================================
+export const STORIES = [
+  {
+    id: "opening",
+    title: "The opening",
+    start: "world",
+    nodes: {
+      world: { video: "videos/opening_world.mp4", card: "Aethos", sub: "Twenty years ago", seconds: 4, next: "letter" },
+      letter: {
+        card: "The Last Lantern", seconds: 3,
+        choice: {
+          prompt: "Theron slides a folded letter and a map across the bar. \"Got a job for you.\"",
+          chooser: "Character A",        // change to Character A's real name once your player has made the character
+          options: [
+            { label: "Take the letter", next: "took", flag: "took the job" },
+            { label: "Leave it on the bar", next: "left", flag: "left the letter" },
+          ],
+        },
+      },
+      took: { card: "You take the letter.", seconds: 2.5, end: true },
+      left: { card: "The letter stays on the bar.", sub: "Theron doesn't take it back.", seconds: 3, end: true },
+    },
+  },
+];
