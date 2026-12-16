@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campaign FX</title>
+<script type="importmap">
+{"imports":{"@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"}}
+</script>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="win">
+<header id="bar" title="Drag to move">
+  <span id="icon"></span><span id="title">Loading…</span>
+  <button id="close" aria-label="Close window" title="Close">×</button>
+</header>
+<main id="body"><div class="empty">Loading…</div></main>
+<div id="grip" title="Drag to resize"></div>
+<script type="module">
+// One tool per window. The bar at the top moves the window; the corner resizes it.
+import { OBR, IN_OBR, NS } from "./shared.js";
+import { me } from "./core.js";
+import { TOOLS, EXTRA, savedPos, savePos, openWindow } from "./wm.js";
+
+const params = Object.fromEntries(new URLSearchParams(location.search));
+const tool = params.tool || "dice", wid = params.wid || tool;
+const def = TOOLS.find((t) => t.id === tool) || EXTRA[tool] || {};
+document.getElementById("icon").innerHTML = def.icon || "";
+const setTitle = (t) => { document.getElementById("title").textContent = t; document.title = t; };
+setTitle(def.label || "Campaign FX");
+
+// ---- window controls
+const host = (msg) => (window.parent !== window ? window.parent : window).postMessage({ ...msg, id: wid }, "*");
+document.getElementById("close").onclick = () => (IN_OBR ? OBR.popover.close(wid) : host({ cfx: "close" }));
+function dragger(el, onMove, onEnd) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    const x0 = e.screenX, y0 = e.screenY; el.setPointerCapture(e.pointerId); el.classList.add("dragging");
+    const move = (ev) => onMove(ev.screenX - x0, ev.screenY - y0);
+    const up = (ev) => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.classList.remove("dragging"); onEnd(ev.screenX - x0, ev.screenY - y0); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+}
+const pos = () => savedPos(wid) || { left: 100, top: 100, w: innerWidth, h: innerHeight };
+if (IN_OBR) {
+  // Owlbear can't drag a window, so it's reopened where you let go (everything is saved, nothing is lost).
+  dragger(document.getElementById("bar"), () => {}, async (dx, dy) => {
+    if (Math.abs(dx) + Math.abs(dy) < 4) return;
+    const p = pos(); savePos(wid, { ...p, left: Math.max(0, p.left + dx), top: Math.max(0, p.top + dy), w: innerWidth, h: innerHeight });
+    // the background page does the close-and-reopen, since this page goes away when the window closes
+    OBR.broadcast.sendMessage(`${NS}/wm`, { action: "reopen", tool, params }, { destination: "LOCAL" });
+  });
+  let base, raf;
+  document.getElementById("grip").addEventListener("pointerdown", () => (base = { w: innerWidth, h: innerHeight }));
+  dragger(document.getElementById("grip"), (dx, dy) => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+    OBR.popover.setWidth(wid, Math.max(280, base.w + dx)); OBR.popover.setHeight(wid, Math.max(200, base.h + dy)); }); },
+    (dx, dy) => { const p = pos(); savePos(wid, { ...p, w: Math.max(280, base.w + dx), h: Math.max(200, base.h + dy) }); });
+} else {
+  addEventListener("pointerdown", () => host({ cfx: "focus" }), true);
+  dragger(document.getElementById("bar"), (dx, dy) => host({ cfx: "move", dx, dy }), (dx, dy) => host({ cfx: "move", dx, dy, end: true }));
+  dragger(document.getElementById("grip"), (dx, dy) => host({ cfx: "resize", dx, dy }), (dx, dy) => host({ cfx: "resize", dx, dy, end: true }));
+}
+
+// ---- the tool itself
+const start = async () => {
+  const m = await me();
+  try {
+    const mod = await import(`./tools/${tool}.js`);
+    await mod.default(document.getElementById("body"), { me: m, params, setTitle, wid, close: () => document.getElementById("close").click() });
+  } catch (e) {
+    console.error(e);
+    document.getElementById("body").innerHTML = `<div class="empty">This window couldn't open. ${String(e.message || e).replace(/</g, "&lt;")}</div>`;
+  }
+};
+start();
+</script>
+</body>
+</html>

@@ -1,9 +1,6 @@
 # Campaign FX: an Owlbear Rodeo add-on
 
-Adds two things to your Owlbear Rodeo room:
-
-- **Boss cutscenes**: the DM presses Play and a full-screen cinematic boss intro plays on every player's screen at the same moment.
-- **3D view**: a live 3D version of the current map. Character tokens become stand-up figures, or real animated 3D models if you add them, and they walk to wherever a token is moved on the normal map. Hidden tokens stay hidden from players; the DM sees them as see-through ghosts.
+Runs a D&D game inside your Owlbear Rodeo room: character sheets, inventories, combat, a shop, private messages, handouts, dice, boss cutscenes, story cutscenes with choices, and a 3D view of the map.
 
 ---
 
@@ -31,14 +28,33 @@ You can also open `https://YOUR-GITHUB-NAME.github.io/campaign-fx/` to see the p
 
 ## 3. Use it
 
-**As the DM** you'll see:
-- **Boss cutscenes**: click ▶ Play on a boss. It plays for everyone. "Stop" ends it early for everyone.
-- **3D view**: *Open for me*, *Open for everyone*, or *Close for everyone*.
-- **Character 3D models**: optional, see section 5.
+Click the add-on's button in the top-left toolbar. A bar of icons opens; point at one to see what it's for. Each icon opens its own window, and you can have several open at once. Drag a window's title bar to move it, and its bottom-right corner to resize it.
 
-**Players** see only the "Open 3D view" button. Anyone can press **Skip** or **Esc** to leave a cutscene early on their own screen.
+**The DM's icons**
 
-> **Test tip:** open your room link in a private/incognito window to see exactly what a player sees.
+| Icon | What it does |
+|---|---|
+| Characters | A list of characters. Pick one to open their sheet in its own window, or make a new one. Under **Details**, choose which player plays them. |
+| Party | Everyone's HP, AC, passive scores and conditions. Damage or heal several at once, short and long rests, split XP, and **call for a roll** (it pops up on the players' screens with their bonus filled in), or roll secretly for them. |
+| Combat | Initiative order. Add the party, monsters or selected tokens, ask players to roll initiative, then **Next turn**. Players are told when it's their turn and see monsters only as Healthy, Bloodied or Near death. Hide a monster to keep it off their list. |
+| Monsters | Your bestiary (the Winged Sentinel and a few basics are already in). Roll attacks and add them to combat. |
+| Requests | When a player presses **Use**, **Buy**, **Sell** or **Give**, it lands here. Accept and it happens: the item is used up (untick "Use it up" for a sword or a tool), potions heal by themselves, gold is paid, items change hands. Reject with a reply like "roll Sleight of Hand first". The icon shows how many are waiting. |
+| Messages | Private messages with each player. |
+| Shop | Stock it, set prices, open or close it. |
+| Dice | Any dice, with advantage and disadvantage. "Only I see it" keeps a roll secret. |
+| Journal | Quests (hide the ones the players haven't found yet) and your own notes. |
+| Handouts | Write a letter or clue (with a picture if you like) and send it to everyone or one player. It pops open on their screen. |
+| Cutscenes | Boss intros and story cutscenes, played on everyone's screen. Choices players make are listed here. |
+| 3D and maps | The 3D view, map 3D scenes and token 3D models. |
+| Settings and backup | Whether players may change their own sheets, and **Download a backup**. |
+
+**Players** see their own character, combat, messages, the shop (only while it's open), dice, journal, handouts and the 3D view. On their sheet they can roll anything with one click, tick spell slots and death saves, and write notes. Items and money only change when you accept a request.
+
+**Where it's saved.** The campaign is saved in the DM's browser, on the DM's computer, one copy per room. Players are sent only what they're allowed to see. If you change computer or browser, or clear your browser's data, it won't be there, so download a backup after each session (Settings and backup).
+
+**About secrets.** Players can only see their own sheets in the add-on, but someone who opens their browser's developer tools could still read what's sent to them. Keep real secrets in your head or your DM notes.
+
+> **Test tip:** open your room link in a private/incognito window to see exactly what a player sees. Outside Owlbear, open the add-on's web address in two tabs, one as the DM and one with `?as=player&pid=p1` on the end, and they'll talk to each other.
 
 ## 4. Change or add cutscenes
 
@@ -78,10 +94,13 @@ To preview a scene outside Owlbear, open the add-on's page and press **Preview**
 | File | What it does |
 |---|---|
 | `manifest.json` | Tells Owlbear about the add-on |
-| `index.html` | The menu (popover) |
-| `background.html` | Runs invisibly for every player and opens cutscenes or the 3D view when the DM says so |
-| `cutscene.html` | The boss cinematic |
-| `view3d.html` | The live 3D map |
-| `config.js` | **Your settings: edit this one** |
-| `shared.js` | Shared bits used by the pages |
-| `scenes/` | 3D scenes for maps and their battle map images |
+| `index.html` | The icon bar |
+| `win.html` | A window; `tools/` holds what goes in each one |
+| `background.html` | Runs out of sight: keeps the campaign on the DM's computer, sends each player their view, opens cutscenes |
+| `core.js`, `engine.js` | Saving, sending, the D&D rules (modifiers, proficiency, skills) and the dice |
+| `wm.js` | The list of tools and their icons, and opening windows |
+| `data.js` | Starting monsters and shop |
+| `ui.css`, `ui.js` | The look shared by every window |
+| `config.js` | **Your settings**: cutscenes, story cutscenes, map 3D scenes |
+| `story.html`, `cutscene.html`, `drawn/` | Story and boss cutscenes |
+| `view3d.html`, `scenes/` | The 3D view and the arena |

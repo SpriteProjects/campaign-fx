@@ -39,27 +39,27 @@
 <script type="module">
 import { OBR, IN_OBR, NS, CHANNEL, pageUrl, assetUrl } from "./shared.js";
 import * as CFG from "./config.js";
-import { getParty, read, write, STORY_KEY } from "./party.js";
+import { me, db, view, updateDB, send, onNet } from "./core.js";
 
 const STORY_MODAL = `${NS}/story`;
 const params = new URLSearchParams(location.search);
 const story = (CFG.STORIES || []).find((s) => s.id === params.get("id")) || (CFG.STORIES || [])[0];
 const $ = (s) => document.getElementById(s);
 const vid = $("vid");
-let isGM = !IN_OBR, myId = "", party = { characters: [] }, node = null, waitingFor = null;
+let isGM = !IN_OBR, myId = "", party = [], node = null, waitingFor = null;
 const decided = new Map();          // node id -> option index, from any player (arrives by broadcast)
 let skipNow = null;
 
 function chooserChar(spec) {
   if (!spec || spec === "any" || spec === "dm") return null;
-  return party.characters.find((c) => c.name.toLowerCase() === String(spec).toLowerCase() || c.id === spec) || null;
+  return party.find((c) => c.name.toLowerCase() === String(spec).toLowerCase() || c.id === spec) || null;
 }
 function canChoose(spec) {
   if (isGM) return true;
   if (spec === "any") return true;
   if (spec === "dm") return false;
   const c = chooserChar(spec);
-  return c ? c.playerId === myId : true;         // nobody linked to that character: anyone may choose
+  return c ? !!c.mine : true;                    // a character nobody has: anyone may choose
 }
 function chooserName(spec) { if (spec === "dm") return "the DM"; if (spec === "any") return "anyone"; return chooserChar(spec)?.name || spec || "anyone"; }
 
@@ -119,11 +119,9 @@ let onDecided = () => {};
 async function submit(nodeId, ch, i) {
   decided.set(nodeId, i);
   const who = isGM ? "the DM" : chooserChar(ch.chooser)?.name || "a player";
-  if (IN_OBR) await OBR.broadcast.sendMessage(CHANNEL, { type: "story-choice", story: story.id, node: nodeId, option: i }, { destination: "REMOTE" });
-  const s = await read(STORY_KEY, { log: [], flags: {} });
-  s.log = [{ at: Date.now(), story: story.title || story.id, prompt: ch.prompt, choice: ch.options[i].label, by: who }, ...(s.log || [])].slice(0, 40);
-  s.flags = { ...(s.flags || {}), [`${story.id}.${nodeId}`]: ch.options[i].flag || ch.options[i].label };
-  await write(STORY_KEY, s);
+  const rec = { story: story.id, node: nodeId, option: i, title: story.title || story.id, prompt: ch.prompt, choice: ch.options[i].label, flag: ch.options[i].flag || ch.options[i].label };
+  await send("story-choice", rec, "all");
+  if (isGM) await updateDB((d) => { d.storyLog.unshift({ at: Date.now(), ...rec, by: who }); d.storyLog = d.storyLog.slice(0, 50); d.flags = { ...(d.flags || {}), [`${story.id}.${nodeId}`]: rec.flag }; });
 }
 function finish() {
   hideAll(); vid.pause();
@@ -134,18 +132,12 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") skipNow?.(); });
 
 async function start() {
   if (!story) { showCard("No story cutscenes yet", "Add one to STORIES in config.js."); return; }
-  party = await getParty();
+  const m = await me(); isGM = m.isGM; myId = m.id;
+  party = isGM ? (await db()).characters.map((c) => ({ id: c.id, name: c.name, playerId: c.playerId, mine: false })) : (await view())?.party || [];
+  onNet((env) => { if (env.t === "story-choice" && env.data?.story === story.id && env.from !== myId) { decided.set(env.data.node, env.data.option); onDecided(env.data.node, env.data.option); } });
   run(story.start);
 }
-if (IN_OBR) {
-  OBR.onReady(async () => {
-    isGM = (await OBR.player.getRole()) === "GM"; myId = await OBR.player.getId();
-    OBR.broadcast.onMessage(CHANNEL, ({ data }) => {
-      if (data?.type === "story-choice" && data.story === story?.id) { decided.set(data.node, data.option); onDecided(data.node, data.option); }
-    });
-    start();
-  });
-} else start();
+if (IN_OBR) OBR.onReady(start); else start();
 </script>
 </body>
 </html>

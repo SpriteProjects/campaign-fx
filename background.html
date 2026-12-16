@@ -4,69 +4,46 @@
 <meta charset="utf-8">
 <title>Campaign FX background</title>
 <script type="importmap">
-{"imports":{
-  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-  "@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"
-}}
+{"imports":{"@owlbear-rodeo/sdk":"https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm"}}
 </script>
 </head>
 <body>
 <script type="module">
-// Runs invisibly for every player in the room. It listens for the DM's
-// commands and opens the cutscene / 3D view on this player's screen.
-import { OBR, IN_OBR, CHANNEL, CUTSCENE_MODAL, VIEW3D_MODAL, pageUrl } from "./shared.js";
+// Runs invisibly for everyone in the room.
+//  - the engine: on the DM's computer it keeps the campaign and answers players; on a player's it receives their view
+//  - opens cutscenes, story cutscenes and the 3D view when the DM plays them for everyone
+//  - moves windows (a window can't reopen itself)
+import { OBR, IN_OBR, NS, CHANNEL, CUTSCENE_MODAL, VIEW3D_MODAL, pageUrl } from "./shared.js";
 import * as CFG from "./config.js";
-import { rollText } from "./party.js";
+import { startEngine } from "./engine.js";
+import { openWindow } from "./wm.js";
 const CUTSCENES = CFG.CUTSCENES || [];
-const STORY_MODAL = "com.campaignfx/story";
+const STORY_MODAL = `${NS}/story`;
+const safeClose = async (id) => { try { await OBR.modal.close(id); } catch {} };
 
-async function safeClose(id) {
-  try { await OBR.modal.close(id); } catch (e) { /* wasn't open */ }
-}
-
-if (IN_OBR) {
-  OBR.onReady(async () => {
-    const isGM = (await OBR.player.getRole()) === "GM";
-    OBR.broadcast.onMessage(CHANNEL, async ({ data }) => {
-      if (!data || typeof data !== "object") return;
-
-      if (data.type === "roll" && data.entry) {
-        const e = data.entry;
-        if (e.priv && (await OBR.player.getRole()) !== "GM") return;     // private DM rolls stay with the DM
-        OBR.notification.show(rollText(e) + (e.priv ? " (private)" : ""), e.crit ? "SUCCESS" : e.fumble ? "ERROR" : "DEFAULT");
-        return;
-      }
-      if (data.type === "story") {
-        await safeClose(STORY_MODAL);
-        await OBR.modal.open({ id: STORY_MODAL, url: pageUrl("story.html", { id: String(data.id), t: Date.now() }), fullScreen: true, hidePaper: true });
-        return;
-      }
-      if (data.type === "stop-story") { await safeClose(STORY_MODAL); return; }
-
-      if (data.type === "cutscene") {
-        await safeClose(CUTSCENE_MODAL);
-        await OBR.modal.open({
-          id: CUTSCENE_MODAL,
-          url: pageUrl(CUTSCENES.find((c) => c.id === data.id)?.page || "cutscene.html", { id: String(data.id), t: Date.now() }),
-          fullScreen: true,
-          hidePaper: true,
-        });
-      } else if (data.type === "stop-cutscene") {
-        await safeClose(CUTSCENE_MODAL);
-      } else if (data.type === "open-3d") {
-        await safeClose(VIEW3D_MODAL);
-        await OBR.modal.open({
-          id: VIEW3D_MODAL,
-          url: pageUrl("view3d.html", { t: Date.now() }),
-          fullScreen: true,
-        });
-      } else if (data.type === "close-3d") {
-        await safeClose(VIEW3D_MODAL);
-      }
-    });
+if (IN_OBR) OBR.onReady(async () => {
+  startEngine();
+  OBR.broadcast.onMessage(`${NS}/wm`, async ({ data }) => {
+    if (data?.action !== "reopen") return;
+    const id = data.params?.wid; if (id) { try { await OBR.popover.close(id); } catch {} }
+    setTimeout(() => openWindow(data.tool, data.params), 60);
   });
-}
+  OBR.broadcast.onMessage(CHANNEL, async ({ data }) => {
+    if (!data || typeof data !== "object") return;
+    if (data.type === "story") {
+      await safeClose(STORY_MODAL);
+      await OBR.modal.open({ id: STORY_MODAL, url: pageUrl("story.html", { id: String(data.id), t: Date.now() }), fullScreen: true, hidePaper: true });
+    } else if (data.type === "stop-story") await safeClose(STORY_MODAL);
+    else if (data.type === "cutscene") {
+      await safeClose(CUTSCENE_MODAL);
+      await OBR.modal.open({ id: CUTSCENE_MODAL, url: pageUrl(CUTSCENES.find((c) => c.id === data.id)?.page || "cutscene.html", { id: String(data.id), t: Date.now() }), fullScreen: true, hidePaper: true });
+    } else if (data.type === "stop-cutscene") await safeClose(CUTSCENE_MODAL);
+    else if (data.type === "open-3d") {
+      await safeClose(VIEW3D_MODAL);
+      await OBR.modal.open({ id: VIEW3D_MODAL, url: pageUrl("view3d.html", { t: Date.now() }), fullScreen: true });
+    } else if (data.type === "close-3d") await safeClose(VIEW3D_MODAL);
+  });
+});
 </script>
 </body>
 </html>
