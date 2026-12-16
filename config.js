@@ -48,3 +48,22 @@ export const CUTSCENES = [
     video: null,
   },
 ];
+
+// =====================================================================
+//  MAP 3D SCENES
+//  A 3D model for a map. Upload the .glb and its battle map image to a "scenes" folder,
+//  add the battle map to Owlbear, then pick the scene for that map in the Campaign FX menu.
+//    name     shown in the menu
+//    model    the .glb file
+//    map      the matching top-down battle map image (used for the preview button)
+//    squares  the battle map's size in grid squares [wide, tall]
+// =====================================================================
+export const SCENES = [
+  {
+    name: "The Winged Sentinel's arena",
+    model: "scenes/sentinel_arena.glb",
+    map: "scenes/sentinel_arena_battlemap.jpg",
+    squares: [32, 36],
+    previewTokens: "Fighter,19,3;Ranger,21,3;The Winged Sentinel,18,15,1,#2b2b33",
+  },
+];

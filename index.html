@@ -79,11 +79,20 @@
     <div id="tokenList"><p class="muted">Loading…</p></div>
   </section>
 
+  <!-- DM only -->
+  <section id="scenes" class="hidden">
+    <h2>Map 3D scenes</h2>
+    <p class="muted" style="margin-bottom:8px">Optional. Give a map a 3D scene (.glb), e.g. <code>scenes/sentinel_arena.glb</code>. The 3D view then shows the model instead of the flat map, and tokens stand on it.</p>
+    <div id="mapList"><p class="muted">Loading…</p></div>
+    <datalist id="sceneOptions"></datalist>
+  </section>
+
   <div id="status"></div>
 
 <script type="module">
 import { OBR, IN_OBR, CHANNEL, MODEL_KEY, VIEW3D_MODAL, pageUrl } from "./shared.js";
-import { CUTSCENES } from "./config.js";
+import * as CFG from "./config.js";
+const CUTSCENES = CFG.CUTSCENES || [], SCENES = CFG.SCENES || [];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -105,7 +114,7 @@ function buildCutsceneList(onPlay) {
 }
 
 function showGM(isGM) {
-  for (const id of ["#cutscenes", "#models", "#open3dAll", "#close3dAll"]) {
+  for (const id of ["#cutscenes", "#models", "#scenes", "#open3dAll", "#close3dAll"]) {
     $(id).classList.toggle("hidden", !isGM);
   }
 }
@@ -122,6 +131,13 @@ if (!IN_OBR) {
   $("#open3dAll").onclick = () => (location.href = pageUrl("view3d.html", { demo: 1 }));
   $("#close3dAll").onclick = () => status("In a game this closes the 3D view for everyone.");
   $("#tokenList").innerHTML = `<p class="muted">Inside Owlbear, your character tokens are listed here.</p>`;
+  $("#mapList").innerHTML = SCENES.length ? SCENES.map((s) => `
+    <div class="row"><div class="grow"><div class="name">${esc(s.name)}</div><div class="sub">${esc(s.model)}</div></div>
+    <button data-preview="${esc(s.model)}">Preview</button></div>`).join("") : `<p class="muted">Inside Owlbear, your maps are listed here.</p>`;
+  $("#mapList").querySelectorAll("[data-preview]").forEach((b) => b.addEventListener("click", () => {
+    const s = SCENES.find((x) => x.model === b.dataset.preview);
+    location.href = pageUrl("view3d.html", { demo: 1, scene: s.model, map: s.map || "", w: s.squares?.[0] || 32, h: s.squares?.[1] || 36, tokens: s.previewTokens || "" });
+  }));
 }
 
 // ---------------- Real mode (inside Owlbear Rodeo) ----------------
@@ -184,11 +200,40 @@ if (IN_OBR) {
         status(value ? "3D model saved." : "Model removed. Using the stand-up figure.");
       }));
     }
+    // ---- Map 3D scene list ----
+    $("#sceneOptions").innerHTML = SCENES.map((s) => `<option value="${esc(s.model)}">${esc(s.name)}</option>`).join("");
+    let lastMapSig = "";
+    async function refreshMaps() {
+      const list = $("#mapList");
+      if (!(await OBR.scene.isReady())) { lastMapSig = ""; list.innerHTML = `<p class="muted">Open a scene to see your maps.</p>`; return; }
+      const maps = await OBR.scene.items.getItems((i) => i.layer === "MAP" && i.type === "IMAGE");
+      const sig = maps.map((i) => `${i.id}|${i.name}|${i.metadata?.[MODEL_KEY] ?? ""}`).join(";");
+      if (sig === lastMapSig) return;
+      lastMapSig = sig;
+      if (!maps.length) { list.innerHTML = `<p class="muted">No maps in this scene yet.</p>`; return; }
+      list.innerHTML = maps.map((i) => `
+        <div class="row" style="align-items:flex-end">
+          <div class="grow">
+            <div class="name">${esc(i.name || "Unnamed map")}</div>
+            <input data-map="${esc(i.id)}" list="sceneOptions" placeholder="scenes/sentinel_arena.glb" value="${esc(i.metadata?.[MODEL_KEY] ?? "")}">
+          </div>
+          <button class="ghost" data-savemap="${esc(i.id)}">Save</button>
+        </div>`).join("");
+      list.querySelectorAll("[data-savemap]").forEach((b) => b.addEventListener("click", async () => {
+        const id = b.dataset.savemap;
+        const value = list.querySelector(`input[data-map="${CSS.escape(id)}"]`).value.trim();
+        await OBR.scene.items.updateItems([id], (drafts) => {
+          for (const d of drafts) { if (value) d.metadata[MODEL_KEY] = value; else delete d.metadata[MODEL_KEY]; }
+        });
+        status(value ? "3D scene saved for this map." : "3D scene removed. The flat map is shown.");
+      }));
+    }
+
     let t;
-    const refreshSoon = () => { clearTimeout(t); t = setTimeout(refreshTokens, 250); };
+    const refreshSoon = () => { clearTimeout(t); t = setTimeout(() => { refreshTokens(); refreshMaps(); }, 250); };
     OBR.scene.onReadyChange(refreshSoon);
     OBR.scene.items.onChange(refreshSoon);
-    refreshTokens();
+    refreshTokens(); refreshMaps();
   });
 }
 </script>

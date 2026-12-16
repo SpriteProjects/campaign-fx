@@ -62,6 +62,17 @@ By default each token becomes a stand-up figure of its token art. To give a toke
 
 The model turns to face where it's going, and it plays its walk animation while moving and its idle animation when standing.
 
+## 6. 3D scenes for maps (optional)
+
+A map can have a full 3D scene (a `.glb` model) instead of the flat picture. Tokens then stand on it: in the water, up the steps, on top of the pillar.
+
+1. Upload the scene's `.glb` and its battle map image to a `scenes/` folder in the repo (the Winged Sentinel's arena is already there: `scenes/sentinel_arena.glb` and `scenes/sentinel_arena_battlemap.jpg`).
+2. In Owlbear, add the battle map image as a map. In the map's grid settings, set the grid to **32 × 36 squares** (each square is 128 pixels in the image) so the 2D grid lines up with the 3D scene.
+3. Open Campaign FX. Under **Map 3D scenes**, find the map, pick `scenes/sentinel_arena.glb`, and click **Save**.
+4. Open the 3D view.
+
+To preview a scene outside Owlbear, open the add-on's page and press **Preview** under Map 3D scenes. Scenes are listed in `config.js` under `SCENES`.
+
 ## Files
 
 | File | What it does |
@@ -73,3 +84,4 @@ The model turns to face where it's going, and it plays its walk animation while 
 | `view3d.html` | The live 3D map |
 | `config.js` | **Your settings: edit this one** |
 | `shared.js` | Shared bits used by the pages |
+| `scenes/` | 3D scenes for maps and their battle map images |

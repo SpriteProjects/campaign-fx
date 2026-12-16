@@ -165,7 +165,54 @@ function buildMap(item) {
   plane.rotation.x = -Math.PI / 2; plane.position.set(g.w / 2 - g.ox, 0, g.h / 2 - g.oy); plane.receiveShadow = true;
   group.add(plane); group.position.set(g.ax, mapHeight(item), g.az); group.rotation.y = -g.rot;
   scene.add(group);
-  return { kind: "map", group, bounds: { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h } };
+  const entry = { kind: "map", group, plane, bounds: { minX: g.ax - g.ox, minZ: g.az - g.oy, maxX: g.ax - g.ox + g.w, maxZ: g.az - g.oy + g.h } };
+  const url = item.metadata?.[MODEL_KEY];
+  if (url) attachSceneModel(entry, url, g);
+  return entry;
+}
+
+// A 3D scene (.glb) laid over a map. The model carries its own layout in scene extras:
+// metresPerSquare, mapOriginMetres (map's top-left corner, in model metres), mapSizeSquares.
+// Meshes named walk_* are the surfaces tokens stand on.
+const walkMeshes = new Set();
+let sceneModels = 0;
+async function attachSceneModel(entry, url, g) {
+  try {
+    const gltf = await loadGltf(assetUrl(url));
+    if (entry.removed) return;
+    const meta = gltf.scene.userData || {};
+    const mps = meta.metresPerSquare || 1.524, [x0, z0] = meta.mapOriginMetres || [0, 0], [sw] = meta.mapSizeSquares || [g.w];
+    const s = g.w / (sw * mps);                       // squares per metre, fitted to the map image's width
+    const model = gltf.scene.clone(true);
+    model.scale.setScalar(s);
+    model.position.set(-g.ox - x0 * s, 0.012, -g.oy - z0 * s);
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      const n = o.name || o.parent?.name || "";
+      const transparent = [].concat(o.material).some((m) => m.transparent);
+      o.castShadow = !transparent && !/^backdrop/.test(n); o.receiveShadow = !transparent;
+      if (/^walk_/.test(n) || /^walk_/.test(o.parent?.name || "")) { walkMeshes.add(o); entry.walk = (entry.walk || []).concat(o); }
+    });
+    entry.group.add(model); entry.model = model; entry.plane.visible = false;
+    sceneModels++; setOutdoor(meta);
+    for (const e of entries.values()) if (e.kind === "token") e.groundKey = null;   // re-check token heights
+  } catch (e) {
+    console.warn("Couldn't load 3D scene", url, e);
+    failed.set(url, "3D scene " + url); updateStatus();
+  }
+}
+function setOutdoor(meta) {
+  const sky = new THREE.Color(meta.skyColor || 0xa9b6bf);
+  if (sceneModels > 0) { scene.background = sky; scene.fog.color = sky; floor.visible = false; }
+  else { scene.background = new THREE.Color(0x0b0d12); scene.fog.color = new THREE.Color(0x0b0d12); floor.visible = true; }
+  frame();
+}
+const ray = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0), rayFrom = new THREE.Vector3();
+function groundAt(x, z) {
+  if (!walkMeshes.size) return 0;
+  rayFrom.set(x, 200, z); ray.set(rayFrom, DOWN); ray.far = 400;
+  const hit = ray.intersectObjects([...walkMeshes], false)[0];
+  return hit ? hit.point.y : 0;
 }
 
 function tokenTarget(item) {
@@ -245,6 +292,8 @@ function keyOf(item) {
 function removeEntry(id) {
   const e = entries.get(id); if (!e) return;
   e.removed = true; scene.remove(e.group); entries.delete(id);
+  if (e.walk) for (const m of e.walk) walkMeshes.delete(m);
+  if (e.model) { sceneModels--; setOutdoor({}); }
 }
 
 // Owlbear's zIndex values can be huge (often timestamps), so stack overlapping
@@ -298,7 +347,9 @@ function frame() {
   camera.position.set(cx, span * 0.62, cz + span * 0.78);
   camera.far = span * 8; camera.updateProjectionMatrix();
   scene.fog.near = span * 1.2; scene.fog.far = span * 3.5;
-  sun.position.set(cx + span * 0.4, span * 0.9, cz + span * 0.3); sun.target.position.set(cx, 0, cz);
+  if (sceneModels > 0) sun.position.set(cx - span * 0.45, span * 0.8, cz - span * 0.4);   // match the baked battle map's shadows
+  else sun.position.set(cx + span * 0.4, span * 0.9, cz + span * 0.3);
+  sun.target.position.set(cx, 0, cz);
   const sc = sun.shadow.camera; sc.left = sc.bottom = -span * 0.75; sc.right = sc.top = span * 0.75; sc.near = 0.5; sc.far = span * 3; sc.updateProjectionMatrix();
   controls.update();
 }
@@ -318,6 +369,11 @@ function tick(dt) {
       e.group.position.addScaledVector(tmp.normalize(), Math.min(dist, speed * dt));
       e.facing = Math.atan2(tmp.x, tmp.z); e.moving = true;
     } else e.moving = false;
+    if (walkMeshes.size) {                      // stand on the 3D scene (riverbed, steps, the pillar top...)
+      const k = `${e.group.position.x.toFixed(2)},${e.group.position.z.toFixed(2)}`;
+      if (e.moving || e.groundKey !== k) { e.groundY = groundAt(e.group.position.x, e.group.position.z); e.groundKey = k; }
+      e.group.position.y += (e.groundY - e.group.position.y) * Math.min(1, dt * 14);
+    } else e.group.position.y = 0;
 
     if (e.model) {
       // 3D model: turn to face where it's walking, blend walk/idle
@@ -368,7 +424,22 @@ function demoMap(W, H, px) {
   for (let y = 0; y <= H; y++) { g.beginPath(); g.moveTo(0, y * px); g.lineTo(W * px, y * px); g.stroke(); }
   return c.toDataURL("image/jpeg", 0.9);
 }
+function runSceneDemo(sceneUrl, mapUrl, W, H) {
+  dpi = 100;
+  const map = { id: "map", type: "IMAGE", layer: "MAP", name: "Scene", visible: true, position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 },
+    image: { url: mapUrl, width: W * 128, height: H * 128, mime: "image/jpeg" }, grid: { dpi: 128, offset: { x: 0, y: 0 } }, metadata: { [MODEL_KEY]: sceneUrl } };
+  const tok = (id, name, color, glyph, gx, gy, sizeSq = 1) => ({ id, type: "IMAGE", layer: "CHARACTER", name, visible: true,
+    position: { x: (gx + sizeSq / 2) * dpi, y: (gy + sizeSq / 2) * dpi }, rotation: 0, scale: { x: sizeSq, y: sizeSq },
+    image: { url: demoToken(name, color, glyph), width: 256, height: 256, mime: "image/png" }, grid: { dpi: 256, offset: { x: 128, y: 128 } }, metadata: {} });
+  const spots = (params.get("tokens") || "").split(";").filter(Boolean).map((t) => t.split(","));
+  const items = [map, ...spots.map(([name, gx, gy, sq, color], i) => tok("t" + i, name, color || ["#4a7bd1", "#8a4ad1", "#3e9b5a", "#b8432f"][i % 4], "✦", +gx, +gy, +(sq || 1)))];
+  document.getElementById("title").textContent = "3D scene preview";
+  document.getElementById("close").textContent = "Back";
+  document.getElementById("close").onclick = () => (location.href = pageUrl("index.html"));
+  sync(items);
+}
 function runDemo() {
+  if (params.get("scene")) return runSceneDemo(params.get("scene"), params.get("map") || "", +(params.get("w") || 32), +(params.get("h") || 36));
   dpi = 100;
   const W = 20, H = 14;
   const map = { id: "map", type: "IMAGE", layer: "MAP", name: "Demo hall", visible: true, position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 },
